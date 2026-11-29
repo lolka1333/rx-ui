@@ -52,6 +52,7 @@ export function DnsTab({ onExternalChange }: Props) {
   const hosts = Form.useWatch<DnsHost[]>('xray_dns_hosts', form) ?? [];
   const freedom = Form.useWatch<string>('xray_freedom_strategy', form);
   const routing = Form.useWatch<string>('xray_routing_strategy', form);
+  const serveClients = Form.useWatch<boolean>('xray_dns_serve_clients', form) ?? false;
 
   const serverCount = servers.filter((v) => v?.address?.trim()).length;
   const hostCount = hosts.filter((v) => v?.domain?.trim()).length;
@@ -66,8 +67,9 @@ export function DnsTab({ onExternalChange }: Props) {
   // uses the host's own `/etc/resolv.conf` — every server configured here is
   // skipped. Nothing errors, the config is valid and xray loads it happily, so
   // the only signal an operator ever gets is that their resolver changed
-  // nothing. Say so instead.
-  const inert = configured && freedom === 'AsIs' && routing === 'AsIs';
+  // nothing. Say so instead. Answering the clients' own queries is the one
+  // more way in: with it on, the resolver is asked whatever the strategies say.
+  const inert = configured && !serveClients && freedom === 'AsIs' && routing === 'AsIs';
 
   return (
     <div className="app-dns">
@@ -201,6 +203,14 @@ function BehaviourSection() {
       </div>
 
       <div className="app-dns-table app-dns-beh">
+          {/* First: who this resolver answers at all. Everything below is
+              about how it answers. */}
+          <SettingRow name={t('settings.dnsServeClients')} hint={t('settings.dnsServeClientsHint')}>
+            <Form.Item name="xray_dns_serve_clients" noStyle valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </SettingRow>
+
           <SettingRow
             name={t('settings.dnsAskMode')}
             hint={parallel ? t('settings.dnsAskAllHint') : t('settings.dnsAskOrderHint')}

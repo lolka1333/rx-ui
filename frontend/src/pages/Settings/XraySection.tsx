@@ -58,6 +58,7 @@ interface XrayFormValues {
   xray_dns_use_system_hosts: boolean;
   xray_dns_serve_stale: boolean;
   xray_dns_serve_expired_ttl: number;
+  xray_dns_serve_clients: boolean;
   xray_custom_rules: RoutingRule[];
   xray_rule_order: string[];
 }
@@ -225,6 +226,7 @@ export function XraySection({
           xray_dns_use_system_hosts: values.xray_dns_use_system_hosts,
           xray_dns_serve_stale: values.xray_dns_serve_stale,
           xray_dns_serve_expired_ttl: values.xray_dns_serve_expired_ttl,
+          xray_dns_serve_clients: values.xray_dns_serve_clients,
           xray_custom_rules: values.xray_custom_rules,
           xray_rule_order: values.xray_rule_order,
         }),
@@ -235,7 +237,7 @@ export function XraySection({
       // Two different kinds of xray-affecting field, and they must not share a
       // prompt. The rule fields are pushed into the LIVE router by the save
       // itself (the backend's `routing_fields_changed` gate covers exactly the
-      // six below), so asking for a restart there would drop every connection
+      // fields below), so asking for a restart there would drop every connection
       // to apply what is already applied. The strategies live in the config
       // file and genuinely only take effect on the next load.
       const old = settingsQuery.data;
@@ -266,6 +268,9 @@ export function XraySection({
       const appliedLive =
         old != null &&
         (values.xray_block_bittorrent !== old.xray_block_bittorrent ||
+          // Client DNS sits in the DNS tab but is a routing rule (port 53 to
+          // the always-present `dns-out`), so it goes live with the save too.
+          values.xray_dns_serve_clients !== (old.xray_dns_serve_clients ?? false) ||
           !sameList(values.xray_blocked_ips, old.xray_blocked_ips) ||
           !sameList(values.xray_blocked_domains, old.xray_blocked_domains) ||
           !sameList(values.xray_direct_ips, old.xray_direct_ips) ||
@@ -395,6 +400,7 @@ export function XraySection({
             xray_dns_use_system_hosts: data.xray_dns_use_system_hosts ?? false,
             xray_dns_serve_stale: data.xray_dns_serve_stale ?? false,
             xray_dns_serve_expired_ttl: data.xray_dns_serve_expired_ttl ?? 0,
+            xray_dns_serve_clients: data.xray_dns_serve_clients ?? false,
             xray_custom_rules: data.xray_custom_rules ?? [],
             xray_rule_order: data.xray_rule_order ?? [],
           } : {}),
@@ -433,6 +439,7 @@ export function XraySection({
             data.xray_dns_use_system_hosts,
             data.xray_dns_serve_stale,
             data.xray_dns_serve_expired_ttl,
+            data.xray_dns_serve_clients,
             data.xray_custom_rules ?? [],
             data.xray_rule_order ?? [],
           ])}

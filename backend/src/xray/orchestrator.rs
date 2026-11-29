@@ -958,6 +958,7 @@ mod tests {
                 direct_domains: Vec::new(),
                 ipv4_domains: Vec::new(),
                 dns: crate::xray::config_gen::DnsSettings::default(),
+                dns_serve_clients: false,
                 has_reverse_bridge: false,
                 freedom_allow_private: Vec::new(),
                 freedom_block_delay: String::new(),

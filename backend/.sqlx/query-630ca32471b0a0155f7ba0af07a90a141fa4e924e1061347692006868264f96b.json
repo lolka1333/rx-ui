@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT panel_port, panel_base_path,\n                sub_enabled, sub_host_override, sub_link_host,\n                sub_update_interval_hours,\n                sub_brand_name, sub_service_url, sub_port,\n                xray_freedom_strategy, xray_routing_strategy, xray_test_url,\n                xray_freedom_allow_private, xray_freedom_block_delay,\n                xray_block_bittorrent, xray_blocked_ips, xray_blocked_domains,\n                xray_direct_ips, xray_direct_domains,\n                xray_dns_servers, xray_dns_hosts, xray_dns_query_strategy,\n                xray_dns_client_ip, xray_dns_tag, xray_dns_disable_cache,\n                xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,\n                xray_dns_parallel_query, xray_dns_use_system_hosts,\n                xray_dns_serve_stale, xray_dns_serve_expired_ttl,\n                xray_ipv4_domains, xray_custom_rules, xray_rule_order,\n                panel_tls_enabled, panel_tls_cert, panel_tls_key,\n                sub_tls_mode, sub_cert_pem, sub_key_pem\n            FROM panel_settings WHERE id = 1",
+  "query": "SELECT panel_port, panel_base_path,\n                sub_enabled, sub_host_override, sub_link_host,\n                sub_update_interval_hours,\n                sub_brand_name, sub_service_url, sub_port,\n                xray_freedom_strategy, xray_routing_strategy, xray_test_url,\n                xray_freedom_allow_private, xray_freedom_block_delay,\n                xray_block_bittorrent, xray_blocked_ips, xray_blocked_domains,\n                xray_direct_ips, xray_direct_domains,\n                xray_dns_servers, xray_dns_hosts, xray_dns_query_strategy,\n                xray_dns_client_ip, xray_dns_tag, xray_dns_disable_cache,\n                xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,\n                xray_dns_parallel_query, xray_dns_use_system_hosts,\n                xray_dns_serve_stale, xray_dns_serve_expired_ttl,\n                xray_dns_serve_clients,\n                xray_ipv4_domains, xray_custom_rules, xray_rule_order,\n                panel_tls_enabled, panel_tls_cert, panel_tls_key,\n                sub_tls_mode, sub_cert_pem, sub_key_pem\n            FROM panel_settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -345,8 +345,19 @@
         }
       },
       {
-        "name": "xray_ipv4_domains",
+        "name": "xray_dns_serve_clients",
         "ordinal": 31,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "panel_settings",
+            "name": "xray_dns_serve_clients"
+          }
+        }
+      },
+      {
+        "name": "xray_ipv4_domains",
+        "ordinal": 32,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -357,7 +368,7 @@
       },
       {
         "name": "xray_custom_rules",
-        "ordinal": 32,
+        "ordinal": 33,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -368,7 +379,7 @@
       },
       {
         "name": "xray_rule_order",
-        "ordinal": 33,
+        "ordinal": 34,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,7 +390,7 @@
       },
       {
         "name": "panel_tls_enabled",
-        "ordinal": 34,
+        "ordinal": 35,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -390,7 +401,7 @@
       },
       {
         "name": "panel_tls_cert",
-        "ordinal": 35,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -401,7 +412,7 @@
       },
       {
         "name": "panel_tls_key",
-        "ordinal": 36,
+        "ordinal": 37,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -412,7 +423,7 @@
       },
       {
         "name": "sub_tls_mode",
-        "ordinal": 37,
+        "ordinal": 38,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -423,7 +434,7 @@
       },
       {
         "name": "sub_cert_pem",
-        "ordinal": 38,
+        "ordinal": 39,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -434,7 +445,7 @@
       },
       {
         "name": "sub_key_pem",
-        "ordinal": 39,
+        "ordinal": 40,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -487,8 +498,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "cfa99ceec2799241e4632b87b2e7b5318d417e4b977090fee3248956bdc39cb6"
+  "hash": "630ca32471b0a0155f7ba0af07a90a141fa4e924e1061347692006868264f96b"
 }

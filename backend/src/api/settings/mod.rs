@@ -185,6 +185,7 @@ fn routing_fields_changed(
         || stored.direct_domains != routing.direct_domains
         || stored.ipv4_domains != routing.ipv4_domains
         || (stored.block_bittorrent != 0) != routing.block_bittorrent
+        || (stored.dns_serve_clients != 0) != routing.dns_serve_clients
 }
 
 /// Restart the panel process. TLS binds at startup, so flipping HTTPS on/off (or

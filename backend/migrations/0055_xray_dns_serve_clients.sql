@@ -1,0 +1,11 @@
+-- Answer the clients' DNS queries with the core's own resolver.
+--
+-- The `dns` section only ever served the server itself: a client's query rides
+-- the tunnel to whatever resolver the client names and is answered there, so a
+-- split-horizon zone the operator configured (a LAN `home.lan` on a local DNS)
+-- stays invisible to every client. With this on, the panel routes port 53 to a
+-- `dns` outbound, which answers A/AAAA from that same resolver list.
+--
+-- Off by default: existing installs keep sending client DNS where the client
+-- points it.
+ALTER TABLE panel_settings ADD COLUMN xray_dns_serve_clients INTEGER NOT NULL DEFAULT 0;

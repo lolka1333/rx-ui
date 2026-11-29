@@ -30,6 +30,7 @@ pub async fn load_panel_settings(db: &crate::db::DbPool) -> AppResult<PanelSetti
                 xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,
                 xray_dns_parallel_query, xray_dns_use_system_hosts,
                 xray_dns_serve_stale, xray_dns_serve_expired_ttl,
+                xray_dns_serve_clients,
                 xray_ipv4_domains, xray_custom_rules, xray_rule_order,
                 panel_tls_enabled, panel_tls_cert, panel_tls_key,
                 sub_tls_mode, sub_cert_pem, sub_key_pem
@@ -77,6 +78,7 @@ pub async fn load_panel_settings(db: &crate::db::DbPool) -> AppResult<PanelSetti
         xray_dns_use_system_hosts: row.xray_dns_use_system_hosts != 0,
         xray_dns_serve_stale: row.xray_dns_serve_stale != 0,
         xray_dns_serve_expired_ttl: u32::try_from(row.xray_dns_serve_expired_ttl).unwrap_or(0),
+        xray_dns_serve_clients: row.xray_dns_serve_clients != 0,
         xray_custom_rules,
         xray_rule_order: list(&row.xray_rule_order),
         panel_tls_enabled: row.panel_tls_enabled != 0,
@@ -102,6 +104,7 @@ pub(super) struct StoredPanel {
     pub(super) direct_domains: String,
     pub(super) ipv4_domains: String,
     pub(super) block_bittorrent: i64,
+    pub(super) dns_serve_clients: i64,
     pub(super) panel_tls_key: String,
     pub(super) sub_tls_mode: String,
     pub(super) sub_cert_pem: String,
@@ -118,6 +121,7 @@ pub(super) async fn read_stored_panel(db: &crate::db::DbPool) -> AppResult<Store
                   xray_direct_domains  AS "direct_domains!: String",
                   xray_ipv4_domains    AS "ipv4_domains!: String",
                   xray_block_bittorrent,
+                  xray_dns_serve_clients,
                   panel_tls_key        AS "panel_tls_key!: String",
                   sub_tls_mode         AS "sub_tls_mode!: String",
                   sub_cert_pem         AS "sub_cert_pem!: String",
@@ -135,6 +139,7 @@ pub(super) async fn read_stored_panel(db: &crate::db::DbPool) -> AppResult<Store
         direct_domains: r.direct_domains,
         ipv4_domains: r.ipv4_domains,
         block_bittorrent: r.xray_block_bittorrent,
+        dns_serve_clients: r.xray_dns_serve_clients,
         panel_tls_key: r.panel_tls_key,
         sub_tls_mode: r.sub_tls_mode,
         sub_cert_pem: r.sub_cert_pem,
@@ -166,6 +171,7 @@ pub(super) async fn write_panel_row(
 ) -> AppResult<()> {
     let sub_enabled_i = i64::from(body.sub_enabled);
     let xray_bittorrent_i = i64::from(panel.routing.block_bittorrent);
+    let dns_serve_clients_i = i64::from(panel.routing.dns_serve_clients);
     sqlx::query!(
         "UPDATE panel_settings
             SET panel_port = ?,
@@ -199,6 +205,7 @@ pub(super) async fn write_panel_row(
                 xray_dns_use_system_hosts = ?,
                 xray_dns_serve_stale = ?,
                 xray_dns_serve_expired_ttl = ?,
+                xray_dns_serve_clients = ?,
                 xray_ipv4_domains = ?,
                 xray_custom_rules = ?,
                 xray_rule_order = ?,
@@ -241,6 +248,7 @@ pub(super) async fn write_panel_row(
         panel.dns.flags.use_system_hosts,
         panel.dns.flags.serve_stale,
         panel.dns.serve_expired_ttl,
+        dns_serve_clients_i,
         panel.routing.ipv4_domains,
         w.custom_rules_json,
         w.rule_order_json,

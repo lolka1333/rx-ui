@@ -105,6 +105,13 @@ pub fn note_live_ipv4(state: &AppState, has_ipv4: bool) {
 /// declares the `direct-ipv4` outbound. Used on the attach path, where the panel
 /// didn't write the config itself.
 pub async fn config_on_disk_has_ipv4(path: &std::path::Path) -> bool {
+    config_on_disk_has_outbound(path, config_gen::TAG_DIRECT_IPV4).await
+}
+
+/// Whether the config.json on disk declares an outbound with this tag. The
+/// file is what the running xray loaded: every panel-managed start rewrites it
+/// first, and the attach path adopts a process without touching it.
+async fn config_on_disk_has_outbound(path: &std::path::Path, tag: &str) -> bool {
     let Ok(text) = tokio::fs::read_to_string(path).await else {
         return false;
     };
@@ -113,7 +120,7 @@ pub async fn config_on_disk_has_ipv4(path: &std::path::Path) -> bool {
     };
     value["outbounds"]
         .as_array()
-        .is_some_and(|obs| obs.iter().any(|o| o["tag"] == config_gen::TAG_DIRECT_IPV4))
+        .is_some_and(|obs| obs.iter().any(|o| o["tag"] == tag))
 }
 
 /// Read the operator's current xray-affecting settings from the DB into a
@@ -132,6 +139,7 @@ pub async fn load_bootstrap_settings(
                 xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,
                 xray_dns_parallel_query, xray_dns_use_system_hosts,
                 xray_dns_serve_stale, xray_dns_serve_expired_ttl,
+                xray_dns_serve_clients,
                 xray_custom_rules, xray_rule_order
             FROM panel_settings WHERE id = 1"
     )
@@ -180,6 +188,7 @@ pub async fn load_bootstrap_settings(
             serve_stale: row.xray_dns_serve_stale != 0,
             serve_expired_ttl: u32::try_from(row.xray_dns_serve_expired_ttl).unwrap_or(0),
         },
+        dns_serve_clients: row.xray_dns_serve_clients != 0,
         has_reverse_bridge,
         freedom_allow_private: parse(&row.xray_freedom_allow_private),
         freedom_block_delay: row.xray_freedom_block_delay,
@@ -358,6 +367,19 @@ async fn apply_routing(state: &AppState) -> RoutingApply {
         return rebuild_and_restart(
             state,
             "hot routing: rules need the direct-ipv4 outbound the live process lacks",
+            false,
+        )
+        .await;
+    }
+    // Every config this panel writes carries `dns-out`, but a process it adopted
+    // may predate that. Port 53 pointed at a missing outbound makes xray drop
+    // every client query without a word, so rebuild onto a config that has it.
+    if settings.dns_serve_clients
+        && !config_on_disk_has_outbound(&state.xray.config_path, config_gen::TAG_DNS_OUT).await
+    {
+        return rebuild_and_restart(
+            state,
+            "hot routing: client DNS needs the dns-out outbound the live process lacks",
             false,
         )
         .await;

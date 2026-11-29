@@ -60,6 +60,9 @@ pub struct BootstrapSettings {
     /// The core's own resolver. Empty servers AND empty hosts mean the config
     /// carries no `dns` section at all — see `dns_section`.
     pub dns: DnsSettings,
+    /// Route the clients' DNS (port 53) to `dns-out`, so the resolver above
+    /// answers them too — see `dns_clients_rule`.
+    pub dns_serve_clients: bool,
     /// Whether any enabled custom outbound is a reverse bridge (VLESS with a
     /// reverse tag). Bridges need `direct` to carry explicit `finalRules` —
     /// see `PRIVATE_IP_RANGES` and the emit site in `build_bootstrap_config`.
@@ -176,6 +179,19 @@ fn system_rule(token: &str, s: &BootstrapSettings) -> Option<Value> {
     }
 }
 
+/// Port 53 from any client to `dns-out`, which answers A/AAAA from the core's
+/// resolver (the `dns` section, or the host's resolver without one) and
+/// returns an empty answer for other record types. Emitted right after the api
+/// pin, ahead of every operator rule: a rule sending a user through a relay
+/// would otherwise carry that user's queries past the zone this exists for.
+///
+/// No loop through the resolver's own queries: those leave with the resolver's
+/// tag as their inbound, and the `dns` outbound passes such a query straight on
+/// instead of answering it (`IsOwnLink`, `proxy/dns/dns.go`).
+fn dns_clients_rule() -> Value {
+    json!({ "type": "field", "port": "53", "outboundTag": TAG_DNS_OUT })
+}
+
 /// Convert one custom rule into an xray routing-rule object. Empty matchers are
 /// omitted; source/sourcePort/inboundTag/user map to xray's field names.
 fn custom_rule(r: &RoutingRule) -> Value {
@@ -226,6 +242,10 @@ fn custom_rule(r: &RoutingRule) -> Value {
 pub const TAG_DIRECT: &str = "direct";
 pub const TAG_BLOCKED: &str = "blocked";
 pub const TAG_DIRECT_IPV4: &str = "direct-ipv4";
+/// The `dns` outbound: answers a DNS query that reaches it with the core's own
+/// resolver. Always in the config, so switching client DNS on or off is a
+/// routing change pushed live, never a restart. Not offered as a rule target.
+pub const TAG_DNS_OUT: &str = "dns-out";
 pub const BUILTIN_OUTBOUND_TAGS: &[&str] = &[TAG_DIRECT, TAG_BLOCKED, TAG_DIRECT_IPV4];
 
 /// Tag of the internal gRPC control inbound (the dokodemo-door the panel talks
@@ -244,7 +264,7 @@ pub fn validate_routable_tag(tag: &str) -> Result<(), String> {
     if tag.is_empty() {
         return Err("tag must not be empty".to_owned());
     }
-    if BUILTIN_OUTBOUND_TAGS.contains(&tag) || tag == API_TAG {
+    if BUILTIN_OUTBOUND_TAGS.contains(&tag) || tag == API_TAG || tag == TAG_DNS_OUT {
         return Err(format!("tag '{tag}' is reserved"));
     }
     if tag.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -420,6 +440,7 @@ pub fn build_bootstrap_config(s: &BootstrapSettings) -> Value {
     let mut outbounds = vec![
         build_direct_outbound(s),
         json!({ "tag": TAG_BLOCKED, "protocol": "blackhole" }),
+        json!({ "tag": TAG_DNS_OUT, "protocol": "dns" }),
     ];
     if needs_ipv4 {
         outbounds.push(json!({
@@ -442,6 +463,9 @@ pub fn build_bootstrap_config(s: &BootstrapSettings) -> Value {
         if SYSTEM_TOKENS.contains(&tok.as_str()) {
             if let Some(v) = system_rule(tok, s) {
                 rules.push(v);
+            }
+            if tok == API_TAG && s.dns_serve_clients {
+                rules.push(dns_clients_rule());
             }
         } else if let Some(r) = custom_by_id.get(tok.as_str())
             && r.enabled
@@ -884,6 +908,7 @@ mod tests {
             direct_domains: Vec::new(),
             dns: DnsSettings::default(),
             ipv4_domains: vec![],
+            dns_serve_clients: false,
             has_reverse_bridge: false,
             freedom_allow_private: Vec::new(),
             freedom_block_delay: String::new(),
@@ -970,6 +995,7 @@ mod tests {
             blocked_domains: vec![],
             direct_ips: Vec::new(),
             direct_domains: Vec::new(),
+            dns_serve_clients: false,
             has_reverse_bridge: false,
             freedom_allow_private: Vec::new(),
             freedom_block_delay: String::new(),
@@ -1061,6 +1087,44 @@ mod tests {
         assert!(outbound_set(&cfg).contains(&"direct-ipv4".to_owned()));
         // The disabled rule contributes nothing.
         assert_eq!(cfg["routing"]["rules"].as_array().unwrap().len(), 6);
+    }
+
+    /// Client DNS: port 53 goes to `dns-out` right behind the api pin, ahead of
+    /// the operator's rules; off, no such rule. The outbound is there either
+    /// way, so the switch never needs a restart.
+    #[test]
+    fn client_dns_rule_follows_the_api_pin() {
+        let r1 = rule("r1", true, "blocked");
+        let mut s = base(vec![r1], vec!["r1", "api", "bittorrent"]);
+        let off = build_bootstrap_config(&s);
+        assert!(outbound_set(&off).contains(&TAG_DNS_OUT.to_owned()));
+        assert!(!outbound_tags(&off).contains(&TAG_DNS_OUT.to_owned()));
+
+        s.dns_serve_clients = true;
+        let on = build_bootstrap_config(&s);
+        let rules = on["routing"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0]["outboundTag"], API_TAG);
+        assert_eq!(
+            rules[1],
+            json!({ "type": "field", "port": "53", "outboundTag": TAG_DNS_OUT })
+        );
+        assert_eq!(
+            rules.len(),
+            off["routing"]["rules"].as_array().unwrap().len() + 1
+        );
+        assert_eq!(
+            on["outbounds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|o| o["tag"] == TAG_DNS_OUT),
+            Some(&json!({ "tag": TAG_DNS_OUT, "protocol": "dns" }))
+        );
+    }
+
+    #[test]
+    fn dns_out_is_a_reserved_tag() {
+        assert!(validate_routable_tag(TAG_DNS_OUT).is_err());
     }
 
     /// Without a bridge `direct` stays on xray's own defaults, which already
@@ -1260,6 +1324,7 @@ mod tests {
             // Both on, so the `direct` outbound emits the full finalRules set:
             // an allow for the listed private range, then the block rule that
             // carries `delay`, then the tunnelled-traffic allow.
+            dns_serve_clients: false,
             has_reverse_bridge: true,
             freedom_allow_private: vec!["192.168.1.10/32".into()],
             freedom_block_delay: "30-90".into(),

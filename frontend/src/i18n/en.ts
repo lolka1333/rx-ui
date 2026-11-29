@@ -117,6 +117,9 @@ export const en: Dict = {
     dnsNoAddress: 'no address',
     dnsMoveUp: 'Move up',
     dnsMoveDown: 'Move down',
+    dnsServeClients: 'DNS for clients',
+    dnsServeClientsHint:
+      "Clients' DNS queries through the tunnel (port 53) are answered by this resolver: the hosts and servers above, zones included. The client needs a plain DNS through the tunnel, not DoH. For LAN addresses to also open, add them to \"LAN access\". Applied at once.",
     dnsRoleOwn: 'its own names',
     dnsRoleRest: 'everything else',
     dnsRoleBack: 'fallback',

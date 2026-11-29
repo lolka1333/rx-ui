@@ -19,6 +19,9 @@ pub(super) struct XrayRouting {
     pub(super) direct_ips: String,
     pub(super) direct_domains: String,
     pub(super) ipv4_domains: String,
+    /// Port 53 to the core's resolver. Shown in the DNS section, but it is a
+    /// routing rule, so it rides the same live push as the lists above.
+    pub(super) dns_serve_clients: bool,
 }
 
 /// Validate the routing block (the "basic connections" lists + bittorrent
@@ -32,6 +35,7 @@ pub(super) fn validate_xray_routing(body: &PanelSettingsUpdate) -> AppResult<Xra
         direct_ips: validate_match_list(&body.xray_direct_ips, "xray_direct_ips")?,
         direct_domains: validate_match_list(&body.xray_direct_domains, "xray_direct_domains")?,
         ipv4_domains: validate_match_list(&body.xray_ipv4_domains, "xray_ipv4_domains")?,
+        dns_serve_clients: body.xray_dns_serve_clients,
     })
 }
 

@@ -16,7 +16,7 @@
 use crate::models::RoutingRule;
 use crate::xray::config_gen::{
     API_TAG, BootstrapSettings, SYSTEM_TOKENS, TAG_BLOCKED, TAG_DIRECT, TAG_DIRECT_IPV4,
-    ordered_rule_tokens,
+    TAG_DNS_OUT, ordered_rule_tokens,
 };
 use crate::xray::orchestrator::{build_domain_rules, build_ip_rules};
 use crate::xray::proto::xray::app::router::{
@@ -36,6 +36,14 @@ pub fn build_router_config(s: &BootstrapSettings) -> anyhow::Result<RouterConfig
         if SYSTEM_TOKENS.contains(&tok.as_str()) {
             if let Some(r) = system_rule_proto(&tok, s)? {
                 rules.push(r);
+            }
+            // Mirrors `config_gen::dns_clients_rule`, at the same spot.
+            if tok == API_TAG && s.dns_serve_clients {
+                rules.push(PbRule {
+                    port_list: parse_port_list("53")?,
+                    target_tag: Some(tag(TAG_DNS_OUT)),
+                    ..PbRule::default()
+                });
             }
         } else if let Some(r) = custom_by_id.get(tok.as_str()).filter(|r| r.enabled) {
             rules.push(custom_rule_proto(r)?);
@@ -197,6 +205,7 @@ mod tests {
             direct_domains: Vec::new(),
             dns: crate::xray::config_gen::DnsSettings::default(),
             ipv4_domains: Vec::new(),
+            dns_serve_clients: false,
             has_reverse_bridge: false,
             freedom_allow_private: Vec::new(),
             freedom_block_delay: String::new(),
@@ -239,6 +248,22 @@ mod tests {
         let first = &cfg.rule[0];
         assert_eq!(first.inbound_tag, vec!["api"]);
         assert_eq!(first.target_tag, Some(TargetTag::Tag("api".to_owned())));
+    }
+
+    /// The live push carries the client-DNS rule at the same spot as the
+    /// bootstrap config: right after the api pin, before the operator's rules.
+    #[test]
+    fn client_dns_rule_follows_the_api_pin() {
+        let mut s = settings(vec![rule("r1", "blocked")], &["api", "r1"]);
+        assert_eq!(build_router_config(&s).unwrap().rule.len(), 2);
+        s.dns_serve_clients = true;
+        let cfg = build_router_config(&s).unwrap();
+        assert_eq!(cfg.rule.len(), 3);
+        let dns = &cfg.rule[1];
+        assert_eq!(dns.target_tag, Some(TargetTag::Tag(TAG_DNS_OUT.to_owned())));
+        let ports = dns.port_list.as_ref().expect("port list");
+        assert_eq!((ports.range[0].from, ports.range[0].to), (53, 53));
+        assert_eq!(cfg.rule[2].rule_tag, "r1");
     }
 
     #[test]

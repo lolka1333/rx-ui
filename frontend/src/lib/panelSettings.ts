@@ -48,6 +48,7 @@ const XRAY_DEFAULTS = {
   xray_dns_use_system_hosts: false,
   xray_dns_serve_stale: false,
   xray_dns_serve_expired_ttl: 0,
+  xray_dns_serve_clients: false,
   xray_custom_rules: [] as RoutingRule[],
   xray_rule_order: [] as string[],
 } as const;
@@ -116,6 +117,8 @@ export function mergePanelSettings(
     xray_dns_serve_stale: current?.xray_dns_serve_stale ?? XRAY_DEFAULTS.xray_dns_serve_stale,
     xray_dns_serve_expired_ttl:
       current?.xray_dns_serve_expired_ttl ?? XRAY_DEFAULTS.xray_dns_serve_expired_ttl,
+    xray_dns_serve_clients:
+      current?.xray_dns_serve_clients ?? XRAY_DEFAULTS.xray_dns_serve_clients,
     xray_custom_rules: current?.xray_custom_rules ?? XRAY_DEFAULTS.xray_custom_rules,
     xray_rule_order: current?.xray_rule_order ?? XRAY_DEFAULTS.xray_rule_order,
     panel_tls_enabled: current?.panel_tls_enabled ?? TLS_DEFAULTS.panel_tls_enabled,

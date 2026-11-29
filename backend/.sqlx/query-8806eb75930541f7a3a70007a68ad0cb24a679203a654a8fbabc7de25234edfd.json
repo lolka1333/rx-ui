@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT xray_custom_rules    AS \"custom_rules!: String\",\n                  xray_rule_order      AS \"rule_order!: String\",\n                  xray_blocked_ips     AS \"blocked_ips!: String\",\n                  xray_blocked_domains AS \"blocked_domains!: String\",\n                  xray_direct_ips      AS \"direct_ips!: String\",\n                  xray_direct_domains  AS \"direct_domains!: String\",\n                  xray_ipv4_domains    AS \"ipv4_domains!: String\",\n                  xray_block_bittorrent,\n                  panel_tls_key        AS \"panel_tls_key!: String\",\n                  sub_tls_mode         AS \"sub_tls_mode!: String\",\n                  sub_cert_pem         AS \"sub_cert_pem!: String\",\n                  sub_key_pem          AS \"sub_key_pem!: String\"\n             FROM panel_settings WHERE id = 1",
+  "query": "SELECT xray_custom_rules    AS \"custom_rules!: String\",\n                  xray_rule_order      AS \"rule_order!: String\",\n                  xray_blocked_ips     AS \"blocked_ips!: String\",\n                  xray_blocked_domains AS \"blocked_domains!: String\",\n                  xray_direct_ips      AS \"direct_ips!: String\",\n                  xray_direct_domains  AS \"direct_domains!: String\",\n                  xray_ipv4_domains    AS \"ipv4_domains!: String\",\n                  xray_block_bittorrent,\n                  xray_dns_serve_clients,\n                  panel_tls_key        AS \"panel_tls_key!: String\",\n                  sub_tls_mode         AS \"sub_tls_mode!: String\",\n                  sub_cert_pem         AS \"sub_cert_pem!: String\",\n                  sub_key_pem          AS \"sub_key_pem!: String\"\n             FROM panel_settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -92,8 +92,19 @@
         }
       },
       {
-        "name": "panel_tls_key!: String",
+        "name": "xray_dns_serve_clients",
         "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "panel_settings",
+            "name": "xray_dns_serve_clients"
+          }
+        }
+      },
+      {
+        "name": "panel_tls_key!: String",
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "sub_tls_mode!: String",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +126,7 @@
       },
       {
         "name": "sub_cert_pem!: String",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +137,7 @@
       },
       {
         "name": "sub_key_pem!: String",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -151,8 +162,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "691250175d90c2508c059d8572e80b459400932387e93771e74f70754408589f"
+  "hash": "8806eb75930541f7a3a70007a68ad0cb24a679203a654a8fbabc7de25234edfd"
 }

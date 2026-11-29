@@ -211,6 +211,9 @@ pub struct PanelSettings {
     pub xray_dns_serve_stale: bool,
     /// How long an expired entry may still be served, in seconds.
     pub xray_dns_serve_expired_ttl: u32,
+    /// Answer the clients' DNS queries (port 53 through the tunnel) with the
+    /// core's own resolver, so a zone configured above reaches them too.
+    pub xray_dns_serve_clients: bool,
     /// Operator-defined ordered routing rules, applied after the built-in ones.
     pub xray_custom_rules: Vec<RoutingRule>,
     /// Full evaluation order as tokens (system keys + custom rule ids).
@@ -298,6 +301,8 @@ pub struct PanelSettingsUpdate {
     pub xray_dns_serve_stale: bool,
     #[serde(default)]
     pub xray_dns_serve_expired_ttl: u32,
+    #[serde(default)]
+    pub xray_dns_serve_clients: bool,
     #[serde(default)]
     pub xray_custom_rules: Vec<RoutingRule>,
     #[serde(default)]
