@@ -97,13 +97,14 @@ pub(super) fn validate_panel_update(body: &PanelSettingsUpdate) -> AppResult<Nor
 
     let base_path = normalize_base_path(&body.panel_base_path)?;
 
-    // Two subscription hosts, same shape (bare hostname / IPv4 / bracketed
-    // IPv6, no scheme/path/spaces): `sub_host_override` is the server address
-    // spliced into each config as an `@host:port` chunk; `sub_link_host` is
-    // the host of the subscription URL itself. A stray `https://` or `/foo`
-    // in either breaks the link, so both are validated the same way.
+    // Two subscription hosts. `sub_host_override` is the server address
+    // spliced into each config as an `@host:port` chunk, so it must be a bare
+    // host — a stray `https://` or `/foo` would break every config.
+    // `sub_link_host` is the address of the subscription URL itself: a bare
+    // host as well, or a whole origin when the scheme and port differ from
+    // the panel's (see `validate_sub_link_address`).
     let sub_host = validate_optional_host(&body.sub_host_override, "sub_host_override")?;
-    let sub_link_host = validate_optional_host(&body.sub_link_host, "sub_link_host")?;
+    let sub_link_host = validate_sub_link_address(&body.sub_link_host)?;
 
     // Update interval: <1h hammers the panel; >1week stalls config
     // rotation. Bounds mirror what v2rayN / Hiddify actually honour.
@@ -302,6 +303,37 @@ fn validate_optional_host(value: &str, field: &str) -> AppResult<String> {
     Ok(host.to_owned())
 }
 
+/// `sub_link_host`: a bare host, as before, or the subscription's public
+/// origin — `https://sub.example.com`, `http://203.0.113.9:8443` — for a panel
+/// published behind a proxy on another scheme or port than the one it listens
+/// on. Stored normalised (`scheme://host[:port]`, the scheme's default port
+/// dropped), so the UI can append `/sub/{token}` as is. An origin only: `/sub`
+/// is mounted at the root, outside any base path, and so are the `/assets` its
+/// landing page loads — a path here could only point clients somewhere else.
+fn validate_sub_link_address(value: &str) -> AppResult<String> {
+    const FIELD: &str = "sub_link_host";
+    let value = value.trim();
+    if !value.contains("://") {
+        return validate_optional_host(value, FIELD);
+    }
+    let url = validate_optional_http_url(value, FIELD)?;
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|e| AppError::BadRequest(format!("{FIELD} is not a valid URL: {e}")))?;
+    if parsed.path() != "/"
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+    {
+        return Err(AppError::BadRequest(format!(
+            "{FIELD} must be a bare host or an origin like https://sub.example.com — no path, query or credentials"
+        )));
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let port = parsed.port().map_or_else(String::new, |p| format!(":{p}"));
+    Ok(format!("{}://{host}{port}", parsed.scheme()))
+}
+
 /// Validate an optional `http(s)://` URL field. Empty is allowed; otherwise the
 /// value must contain no control characters, start with `http://` or
 /// `https://`, be at most 2048 chars, and parse as a URL with a non-empty host.
@@ -421,6 +453,36 @@ pub(super) async fn resolve_sub_tls(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The subscription address takes a bare host as before, or a whole
+    /// origin, stored in the one shape the UI appends `/sub/{token}` to.
+    #[test]
+    fn sub_link_address_is_a_host_or_an_origin() {
+        let ok = |v: &str| validate_sub_link_address(v).unwrap();
+        assert_eq!(ok(""), "");
+        assert_eq!(ok(" sub.example.com "), "sub.example.com");
+        assert_eq!(ok("https://rx3.example.net"), "https://rx3.example.net");
+        assert_eq!(ok("https://rx3.example.net/"), "https://rx3.example.net");
+        assert_eq!(ok("https://rx3.example.net:443"), "https://rx3.example.net");
+        assert_eq!(ok("http://203.0.113.9:8443"), "http://203.0.113.9:8443");
+        assert_eq!(
+            ok("https://[2001:db8::1]:8443"),
+            "https://[2001:db8::1]:8443"
+        );
+        for bad in [
+            "https://rx3.example.net/panel",
+            "https://rx3.example.net/?a=1",
+            "https://user:pw@rx3.example.net",
+            "ftp://rx3.example.net",
+            "https://",
+            "rx3.example.net/sub",
+        ] {
+            assert!(
+                validate_sub_link_address(bad).is_err(),
+                "{bad} must be refused"
+            );
+        }
+    }
 
     /// A prefix that shadows one of the root mounts is refused at the door.
     /// `healthz` is the fatal one — axum panics on the duplicate route, and the

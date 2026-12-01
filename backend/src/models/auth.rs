@@ -124,6 +124,9 @@ pub struct PanelSettings {
     /// server address baked into the configs). Empty ≡ the panel's own
     /// address (the origin the admin opens). Lets the shareable link point
     /// at the panel domain while the configs dial a separate tunnel / CDN.
+    /// Either a bare host or a whole origin (`https://sub.example.com`), the
+    /// latter fixing the link's scheme and port too — for a subscription
+    /// published behind a proxy on 443 while the panel listens on HTTP.
     pub sub_link_host: String,
     /// Hours emitted as `Profile-Update-Interval` so client apps refresh
     /// the subscription on their own. Default 12, range [1, 168].

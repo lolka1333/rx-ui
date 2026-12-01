@@ -10,46 +10,7 @@ import { LoadError } from '@/components/LoadState';
 import { QrCard } from '@/components/QrCard';
 import type { Client, Inbound, PanelSettings, ShareLinkResponse } from '@/api/types';
 import type { ClientGroup } from './groups';
-
-/** Canonical subscription URL the operator should share with end
- *  users. Prefers panel settings over the admin's current `window.
- *  location`:
- *   * `sub_link_host` (when set) is the host of the /sub/ URL itself —
- *     the panel's public domain, which may differ from both the admin
- *     URL and the server address baked into the configs (`sub_host_
- *     override`). Empty ≡ use the current origin's host.
- *   * `sub_port` (when non-zero) is the public subscription port; the
- *     admin port may be intentionally restricted by firewall.
- *  Falls back to current origin segments when either field is empty,
- *  which works for single-host self-hosted setups. */
-function buildSubscriptionUrl(token: string, settings: PanelSettings | undefined): string {
-  // Scheme follows the subscription's OWN TLS (sub_tls_mode), not the panel's:
-  // 'off' → plain HTTP (a CDN/tunnel terminates TLS upstream), 'custom' → HTTPS
-  // with its own cert, 'inherit' → same as the panel, i.e. the admin's current
-  // origin scheme. Deriving it from window.location alone would hand out an
-  // http link to a TLS listener (or vice-versa) once the two schemes diverge.
-  //
-  // sub_tls_mode belongs to the dedicated listener, which only exists at a
-  // non-zero sub_port. At port 0 the panel serves /sub/ itself, so its scheme —
-  // the current origin's — is the only true one, whatever mode is stored.
-  const ownListener = (settings?.sub_port ?? 0) > 0;
-  const protocol =
-    ownListener && settings?.sub_tls_mode === 'off'
-      ? 'http:'
-      : ownListener && settings?.sub_tls_mode === 'custom'
-        ? 'https:'
-        : window.location.protocol;
-  const host = settings?.sub_link_host?.trim() || window.location.hostname;
-  const port = settings && settings.sub_port > 0
-    ? String(settings.sub_port)
-    : window.location.port;
-  // Hide the well-known ports (80/443) from the shown URL regardless of scheme:
-  // operators publish the subscription behind a standard-port endpoint (a CDN /
-  // tunnel on 443), where the client supplies the port implicitly. A non-standard
-  // port is kept so a direct link still resolves.
-  const portSuffix = port && port !== '80' && port !== '443' ? `:${port}` : '';
-  return `${protocol}//${host}${portSuffix}/sub/${token}`;
-}
+import { buildSubscriptionUrl, isSubOrigin } from './subscriptionUrl';
 
 /** Byte-mode capacity of the largest QR (version 40) at error-correction
  *  level L is 2953 bytes. Kept a little under it: the encoder throws on
@@ -185,6 +146,14 @@ export function SubscriptionPane({
   const settings = settingsQ.data;
   const state = useLoadState([settingsQ]);
   const url = buildSubscriptionUrl(client.sub_token, settings);
+  // A link guessed from the address the admin opened the panel on — plain
+  // HTTP or a bare panel port — is usually not what end users can reach when a
+  // proxy publishes the panel on HTTPS. Point at the one setting that fixes it
+  // for every client, rather than a per-link toggle that resets next time.
+  const guessed =
+    settings !== undefined &&
+    !isSubOrigin(settings.sub_link_host) &&
+    (url.startsWith('http:') || new URL(url).port !== '');
   return (
     <Space orientation="vertical" style={{ width: '100%' }} size={16}>
       {/* The QR stays: falling back to the current origin is right for the
@@ -197,6 +166,9 @@ export function SubscriptionPane({
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {t('clients.subHint')}
       </Typography.Text>
+      {guessed && (
+        <Alert type="info" showIcon title={t('clients.subAddressGuessed')} />
+      )}
       <Input.TextArea
         value={url}
         autoSize={{ minRows: 2, maxRows: 4 }}

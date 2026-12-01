@@ -208,10 +208,12 @@ export function SubscriptionSection({
                       }
                       rules={[
                         {
-                          // Same bare-host constraint as the connection address
-                          // above; this one is the host of the /sub/ URL itself.
-                          pattern: /^(?:[A-Za-z0-9.\-:[\]]+)?$/,
-                          message: t('settings.subHostOverrideInvalid'),
+                          // The host of the /sub/ URL itself: a bare host like the
+                          // connection address above, or a whole origin
+                          // (`https://sub.example.com[:port]`) — no path, as the
+                          // backend enforces.
+                          pattern: /^(?:https?:\/\/[A-Za-z0-9.\-:[\]]+\/?|[A-Za-z0-9.\-:[\]]+)?$/i,
+                          message: t('settings.subLinkHostInvalid'),
                         },
                       ]}
                     >
