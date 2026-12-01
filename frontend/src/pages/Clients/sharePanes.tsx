@@ -10,7 +10,7 @@ import { LoadError } from '@/components/LoadState';
 import { QrCard } from '@/components/QrCard';
 import type { Client, Inbound, PanelSettings, ShareLinkResponse } from '@/api/types';
 import type { ClientGroup } from './groups';
-import { buildSubscriptionUrl, isSubOrigin } from './subscriptionUrl';
+import { buildSubscriptionUrl } from './subscriptionUrl';
 
 /** Byte-mode capacity of the largest QR (version 40) at error-correction
  *  level L is 2953 bytes. Kept a little under it: the encoder throws on
@@ -146,14 +146,6 @@ export function SubscriptionPane({
   const settings = settingsQ.data;
   const state = useLoadState([settingsQ]);
   const url = buildSubscriptionUrl(client.sub_token, settings);
-  // A link guessed from the address the admin opened the panel on — plain
-  // HTTP or a bare panel port — is usually not what end users can reach when a
-  // proxy publishes the panel on HTTPS. Point at the one setting that fixes it
-  // for every client, rather than a per-link toggle that resets next time.
-  const guessed =
-    settings !== undefined &&
-    !isSubOrigin(settings.sub_link_host) &&
-    (url.startsWith('http:') || new URL(url).port !== '');
   return (
     <Space orientation="vertical" style={{ width: '100%' }} size={16}>
       {/* The QR stays: falling back to the current origin is right for the
@@ -166,9 +158,6 @@ export function SubscriptionPane({
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         {t('clients.subHint')}
       </Typography.Text>
-      {guessed && (
-        <Alert type="info" showIcon title={t('clients.subAddressGuessed')} />
-      )}
       <Input.TextArea
         value={url}
         autoSize={{ minRows: 2, maxRows: 4 }}

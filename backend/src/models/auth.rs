@@ -128,6 +128,13 @@ pub struct PanelSettings {
     /// latter fixing the link's scheme and port too — for a subscription
     /// published behind a proxy on 443 while the panel listens on HTTP.
     pub sub_link_host: String,
+    /// Drop the port from the subscription link — for a panel published
+    /// behind a reverse proxy on a standard port. Off ≡ the link as built.
+    pub sub_link_hide_port: bool,
+    /// Make the subscription link `https://` whatever the panel itself
+    /// serves — for TLS terminated by a proxy in front. Off ≡ the scheme the
+    /// link was built with.
+    pub sub_link_force_https: bool,
     /// Hours emitted as `Profile-Update-Interval` so client apps refresh
     /// the subscription on their own. Default 12, range [1, 168].
     pub sub_update_interval_hours: i32,
@@ -261,6 +268,10 @@ pub struct PanelSettingsUpdate {
     pub sub_host_override: String,
     #[serde(default)]
     pub sub_link_host: String,
+    #[serde(default)]
+    pub sub_link_hide_port: bool,
+    #[serde(default)]
+    pub sub_link_force_https: bool,
     pub sub_update_interval_hours: i32,
     pub sub_brand_name: String,
     pub sub_service_url: String,

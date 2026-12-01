@@ -21,14 +21,18 @@ export function isSubOrigin(link: string | undefined): boolean {
  *   * `sub_port` (when non-zero) is the public subscription port; the
  *     admin port may be intentionally restricted by firewall.
  *  Falls back to current origin segments when either field is empty,
- *  which works for single-host self-hosted setups. */
+ *  which works for single-host self-hosted setups. The two display switches
+ *  (`sub_link_hide_port`, `sub_link_force_https`) apply last, to whatever
+ *  was built. */
 export function buildSubscriptionUrl(
   token: string,
   settings: PanelSettings | undefined,
   here: Pick<Location, 'protocol' | 'hostname' | 'port'> = window.location,
 ): string {
   const link = settings?.sub_link_host?.trim() ?? '';
-  if (isSubOrigin(link)) return `${link.replace(/\/+$/, '')}/sub/${token}`;
+  const shown = (url: string) =>
+    applyLinkDisplay(url, settings?.sub_link_hide_port ?? false, settings?.sub_link_force_https ?? false);
+  if (isSubOrigin(link)) return shown(`${link.replace(/\/+$/, '')}/sub/${token}`);
   // Scheme follows the subscription's OWN TLS (sub_tls_mode), not the panel's:
   // 'off' → plain HTTP (a CDN/tunnel terminates TLS upstream), 'custom' → HTTPS
   // with its own cert, 'inherit' → same as the panel, i.e. the admin's current
@@ -54,5 +58,18 @@ export function buildSubscriptionUrl(
   // tunnel on 443), where the client supplies the port implicitly. A non-standard
   // port is kept so a direct link still resolves.
   const portSuffix = port && port !== '80' && port !== '443' ? `:${port}` : '';
-  return `${protocol}//${host}${portSuffix}/sub/${token}`;
+  return shown(`${protocol}//${host}${portSuffix}/sub/${token}`);
+}
+
+/** Settings → Subscription's two switches. A panel clients reach directly
+ *  needs the link exactly as built; behind a reverse proxy on 443 it wants
+ *  https and no port — so neither is assumed. Forcing https keeps a custom
+ *  port (hiding it is the other switch's job) but drops one that becomes the
+ *  scheme's default, as `URL` does. */
+export function applyLinkDisplay(url: string, hidePort: boolean, forceHttps: boolean): string {
+  if (!hidePort && !forceHttps) return url;
+  const u = new URL(url);
+  if (forceHttps) u.protocol = 'https:';
+  if (hidePort) u.port = '';
+  return u.toString();
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT panel_port, panel_base_path,\n                sub_enabled, sub_host_override, sub_link_host,\n                sub_update_interval_hours,\n                sub_brand_name, sub_service_url, sub_port,\n                xray_freedom_strategy, xray_routing_strategy, xray_test_url,\n                xray_freedom_allow_private, xray_freedom_block_delay,\n                xray_block_bittorrent, xray_blocked_ips, xray_blocked_domains,\n                xray_direct_ips, xray_direct_domains,\n                xray_dns_servers, xray_dns_hosts, xray_dns_query_strategy,\n                xray_dns_client_ip, xray_dns_tag, xray_dns_disable_cache,\n                xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,\n                xray_dns_parallel_query, xray_dns_use_system_hosts,\n                xray_dns_serve_stale, xray_dns_serve_expired_ttl,\n                xray_dns_serve_clients,\n                xray_ipv4_domains, xray_custom_rules, xray_rule_order,\n                panel_tls_enabled, panel_tls_cert, panel_tls_key,\n                sub_tls_mode, sub_cert_pem, sub_key_pem\n            FROM panel_settings WHERE id = 1",
+  "query": "SELECT panel_port, panel_base_path,\n                sub_enabled, sub_host_override, sub_link_host,\n                sub_link_hide_port, sub_link_force_https,\n                sub_update_interval_hours,\n                sub_brand_name, sub_service_url, sub_port,\n                xray_freedom_strategy, xray_routing_strategy, xray_test_url,\n                xray_freedom_allow_private, xray_freedom_block_delay,\n                xray_block_bittorrent, xray_blocked_ips, xray_blocked_domains,\n                xray_direct_ips, xray_direct_domains,\n                xray_dns_servers, xray_dns_hosts, xray_dns_query_strategy,\n                xray_dns_client_ip, xray_dns_tag, xray_dns_disable_cache,\n                xray_dns_disable_fallback, xray_dns_disable_fallback_if_match,\n                xray_dns_parallel_query, xray_dns_use_system_hosts,\n                xray_dns_serve_stale, xray_dns_serve_expired_ttl,\n                xray_dns_serve_clients,\n                xray_ipv4_domains, xray_custom_rules, xray_rule_order,\n                panel_tls_enabled, panel_tls_cert, panel_tls_key,\n                sub_tls_mode, sub_cert_pem, sub_key_pem\n            FROM panel_settings WHERE id = 1",
   "describe": {
     "columns": [
       {
@@ -59,8 +59,30 @@
         }
       },
       {
-        "name": "sub_update_interval_hours",
+        "name": "sub_link_hide_port",
         "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "panel_settings",
+            "name": "sub_link_hide_port"
+          }
+        }
+      },
+      {
+        "name": "sub_link_force_https",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "panel_settings",
+            "name": "sub_link_force_https"
+          }
+        }
+      },
+      {
+        "name": "sub_update_interval_hours",
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +93,7 @@
       },
       {
         "name": "sub_brand_name",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "sub_service_url",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +115,7 @@
       },
       {
         "name": "sub_port",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +126,7 @@
       },
       {
         "name": "xray_freedom_strategy",
-        "ordinal": 9,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +137,7 @@
       },
       {
         "name": "xray_routing_strategy",
-        "ordinal": 10,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +148,7 @@
       },
       {
         "name": "xray_test_url",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +159,7 @@
       },
       {
         "name": "xray_freedom_allow_private",
-        "ordinal": 12,
+        "ordinal": 14,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -148,7 +170,7 @@
       },
       {
         "name": "xray_freedom_block_delay",
-        "ordinal": 13,
+        "ordinal": 15,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -159,7 +181,7 @@
       },
       {
         "name": "xray_block_bittorrent",
-        "ordinal": 14,
+        "ordinal": 16,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -170,7 +192,7 @@
       },
       {
         "name": "xray_blocked_ips",
-        "ordinal": 15,
+        "ordinal": 17,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -181,7 +203,7 @@
       },
       {
         "name": "xray_blocked_domains",
-        "ordinal": 16,
+        "ordinal": 18,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -192,7 +214,7 @@
       },
       {
         "name": "xray_direct_ips",
-        "ordinal": 17,
+        "ordinal": 19,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -203,7 +225,7 @@
       },
       {
         "name": "xray_direct_domains",
-        "ordinal": 18,
+        "ordinal": 20,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -214,7 +236,7 @@
       },
       {
         "name": "xray_dns_servers",
-        "ordinal": 19,
+        "ordinal": 21,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -225,7 +247,7 @@
       },
       {
         "name": "xray_dns_hosts",
-        "ordinal": 20,
+        "ordinal": 22,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -236,7 +258,7 @@
       },
       {
         "name": "xray_dns_query_strategy",
-        "ordinal": 21,
+        "ordinal": 23,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -247,7 +269,7 @@
       },
       {
         "name": "xray_dns_client_ip",
-        "ordinal": 22,
+        "ordinal": 24,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -258,7 +280,7 @@
       },
       {
         "name": "xray_dns_tag",
-        "ordinal": 23,
+        "ordinal": 25,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -269,7 +291,7 @@
       },
       {
         "name": "xray_dns_disable_cache",
-        "ordinal": 24,
+        "ordinal": 26,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -280,7 +302,7 @@
       },
       {
         "name": "xray_dns_disable_fallback",
-        "ordinal": 25,
+        "ordinal": 27,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -291,7 +313,7 @@
       },
       {
         "name": "xray_dns_disable_fallback_if_match",
-        "ordinal": 26,
+        "ordinal": 28,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -302,7 +324,7 @@
       },
       {
         "name": "xray_dns_parallel_query",
-        "ordinal": 27,
+        "ordinal": 29,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -313,7 +335,7 @@
       },
       {
         "name": "xray_dns_use_system_hosts",
-        "ordinal": 28,
+        "ordinal": 30,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -324,7 +346,7 @@
       },
       {
         "name": "xray_dns_serve_stale",
-        "ordinal": 29,
+        "ordinal": 31,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -335,7 +357,7 @@
       },
       {
         "name": "xray_dns_serve_expired_ttl",
-        "ordinal": 30,
+        "ordinal": 32,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -346,7 +368,7 @@
       },
       {
         "name": "xray_dns_serve_clients",
-        "ordinal": 31,
+        "ordinal": 33,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -357,7 +379,7 @@
       },
       {
         "name": "xray_ipv4_domains",
-        "ordinal": 32,
+        "ordinal": 34,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -368,7 +390,7 @@
       },
       {
         "name": "xray_custom_rules",
-        "ordinal": 33,
+        "ordinal": 35,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -379,7 +401,7 @@
       },
       {
         "name": "xray_rule_order",
-        "ordinal": 34,
+        "ordinal": 36,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -390,7 +412,7 @@
       },
       {
         "name": "panel_tls_enabled",
-        "ordinal": 35,
+        "ordinal": 37,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -401,7 +423,7 @@
       },
       {
         "name": "panel_tls_cert",
-        "ordinal": 36,
+        "ordinal": 38,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -412,7 +434,7 @@
       },
       {
         "name": "panel_tls_key",
-        "ordinal": 37,
+        "ordinal": 39,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -423,7 +445,7 @@
       },
       {
         "name": "sub_tls_mode",
-        "ordinal": 38,
+        "ordinal": 40,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -434,7 +456,7 @@
       },
       {
         "name": "sub_cert_pem",
-        "ordinal": 39,
+        "ordinal": 41,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -445,7 +467,7 @@
       },
       {
         "name": "sub_key_pem",
-        "ordinal": 40,
+        "ordinal": 42,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -499,8 +521,10 @@
       false,
       false,
       false,
+      false,
+      false,
       false
     ]
   },
-  "hash": "630ca32471b0a0155f7ba0af07a90a141fa4e924e1061347692006868264f96b"
+  "hash": "c3fd470bb544918ef091867993bf22fcb046f5dea1923a34586f93fe6bdb9bef"
 }

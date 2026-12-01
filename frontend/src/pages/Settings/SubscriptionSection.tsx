@@ -25,6 +25,8 @@ interface SubscriptionFormValues {
   sub_enabled: boolean;
   sub_host_override: string;
   sub_link_host: string;
+  sub_link_hide_port: boolean;
+  sub_link_force_https: boolean;
   sub_update_interval_hours: number;
   sub_brand_name: string;
   sub_service_url: string;
@@ -69,6 +71,8 @@ export function SubscriptionSection({
           sub_enabled: values.sub_enabled,
           sub_host_override: values.sub_host_override.trim(),
           sub_link_host: values.sub_link_host.trim(),
+          sub_link_hide_port: values.sub_link_hide_port,
+          sub_link_force_https: values.sub_link_force_https,
           sub_update_interval_hours: values.sub_update_interval_hours,
           sub_brand_name: values.sub_brand_name.trim(),
           sub_service_url: values.sub_service_url.trim(),
@@ -109,6 +113,8 @@ export function SubscriptionSection({
             sub_enabled: data.sub_enabled,
             sub_host_override: data.sub_host_override,
             sub_link_host: data.sub_link_host,
+            sub_link_hide_port: data.sub_link_hide_port,
+            sub_link_force_https: data.sub_link_force_https,
             sub_update_interval_hours: data.sub_update_interval_hours,
             sub_brand_name: data.sub_brand_name,
             sub_service_url: data.sub_service_url,
@@ -128,7 +134,7 @@ export function SubscriptionSection({
           form={form}
           layout="vertical"
           autoComplete="off"
-          key={`${data.sub_enabled}-${data.sub_host_override}-${data.sub_link_host}-${data.sub_update_interval_hours}-${data.sub_brand_name}-${data.sub_service_url}-${data.sub_port}-${data.sub_tls_mode}-${data.sub_key_set}`}
+          key={`${data.sub_enabled}-${data.sub_host_override}-${data.sub_link_host}-${data.sub_link_hide_port}-${data.sub_link_force_https}-${data.sub_update_interval_hours}-${data.sub_brand_name}-${data.sub_service_url}-${data.sub_port}-${data.sub_tls_mode}-${data.sub_key_set}`}
           initialValues={subBaseline}
           disabled={mutation.isPending}
           onValuesChange={() =>
@@ -221,6 +227,36 @@ export function SubscriptionSection({
                         placeholder={t('settings.subLinkHostPlaceholder')}
                         disabled={!enabled}
                       />
+                    </Form.Item>
+                    {/* How the link is shown. Built from the address the admin
+                        opens, it carries the panel's port and scheme — right
+                        without a proxy, wrong behind one on 443 — so both are
+                        the operator's call, and off leaves the link as built. */}
+                    <Form.Item
+                      name="sub_link_hide_port"
+                      className="app-field-switch"
+                      label={
+                        <FieldLabel
+                          title={t('settings.subLinkHidePort')}
+                          desc={t('settings.subLinkHidePortHint')}
+                        />
+                      }
+                      valuePropName="checked"
+                    >
+                      <RowSwitch disabled={!enabled} />
+                    </Form.Item>
+                    <Form.Item
+                      name="sub_link_force_https"
+                      className="app-field-switch"
+                      label={
+                        <FieldLabel
+                          title={t('settings.subLinkForceHttps')}
+                          desc={t('settings.subLinkForceHttpsHint')}
+                        />
+                      }
+                      valuePropName="checked"
+                    >
+                      <RowSwitch disabled={!enabled} />
                     </Form.Item>
                     <Form.Item
                       name="sub_port"

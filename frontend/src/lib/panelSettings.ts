@@ -7,11 +7,14 @@ import type { DnsHost, DnsServer, PanelSettings, PanelSettingsUpdate, RoutingRul
 
 /** Fallback values for the subscription side of `PanelSettings`, mirroring the
  *  backend column defaults in `backend/migrations/0024_subscription_settings.sql`,
- *  `0025_subscription_enabled.sql` + `0037_subscription_link_host.sql`. */
+ *  `0025_subscription_enabled.sql`, `0037_subscription_link_host.sql` +
+ *  `0056_sub_link_display.sql`. */
 const SUBSCRIPTION_DEFAULTS = {
   sub_enabled: true,
   sub_host_override: '',
   sub_link_host: '',
+  sub_link_hide_port: false,
+  sub_link_force_https: false,
   sub_update_interval_hours: 12,
   sub_brand_name: '',
   sub_service_url: '',
@@ -79,6 +82,9 @@ export function mergePanelSettings(
     sub_enabled: current?.sub_enabled ?? SUBSCRIPTION_DEFAULTS.sub_enabled,
     sub_host_override: current?.sub_host_override ?? SUBSCRIPTION_DEFAULTS.sub_host_override,
     sub_link_host: current?.sub_link_host ?? SUBSCRIPTION_DEFAULTS.sub_link_host,
+    sub_link_hide_port: current?.sub_link_hide_port ?? SUBSCRIPTION_DEFAULTS.sub_link_hide_port,
+    sub_link_force_https:
+      current?.sub_link_force_https ?? SUBSCRIPTION_DEFAULTS.sub_link_force_https,
     sub_update_interval_hours:
       current?.sub_update_interval_hours ?? SUBSCRIPTION_DEFAULTS.sub_update_interval_hours,
     sub_brand_name: current?.sub_brand_name ?? SUBSCRIPTION_DEFAULTS.sub_brand_name,
