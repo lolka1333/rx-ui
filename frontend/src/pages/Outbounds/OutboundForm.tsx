@@ -912,6 +912,14 @@ export const OutboundForm = memo(function OutboundForm({
           >
             <Select mode="tags" allowClear placeholder="SHA-256 (hex / base64)" />
           </Form.Item>
+          <Form.Item
+            name="tls_ech_config_list"
+            label={t('outbounds.tlsEch')}
+            tooltip={t('outbounds.tlsEchHint')}
+            style={{ marginTop: 16, marginBottom: 0 }}
+          >
+            <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} allowClear spellCheck={false} />
+          </Form.Item>
         </>
       )}
       {security === 'reality' && (

@@ -647,6 +647,9 @@ export const ru = {
     tlsPcs: 'Пин серта SHA-256',
     tlsPcsHint:
       'Закрепить серт вышестоящего сервера по SHA-256 (hex или base64). Строгая альтернатива «проверке по имени». Пусто = без пиннинга.',
+    tlsEch: 'ECH config list',
+    tlsEchHint:
+      'Публичный ECH-конфиг вышестоящего сервера (base64, из его ссылки — параметр ech). Шифрует ClientHello: снаружи виден только внешний SNI из конфига. Сервер должен держать парные ключи, иначе соединение не поднимется. Пусто = без ECH.',
     securityReality: 'Reality',
     realityServerName: 'Server name (SNI)',
     realityServerNameHint: 'Должен совпадать с SNI, который принимает вышестоящий Reality-сервер.',

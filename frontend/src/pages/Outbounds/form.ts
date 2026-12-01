@@ -117,6 +117,7 @@ export interface OutboundFormValues extends FinalMaskFormFields, HopFormFields {
   tls_fingerprint: string;
   tls_verify_peer_cert_by_name: string[];
   tls_pinned_peer_cert_sha256: string[];
+  tls_ech_config_list: string;
   reality_server_name: string;
   reality_public_key: string;
   reality_short_id: string;
@@ -224,6 +225,7 @@ export const OUTBOUND_DEFAULTS: OutboundFormValues = {
   tls_fingerprint: 'chrome',
   tls_verify_peer_cert_by_name: [],
   tls_pinned_peer_cert_sha256: [],
+  tls_ech_config_list: '',
   reality_server_name: '',
   reality_public_key: '',
   reality_short_id: '',
@@ -356,7 +358,7 @@ function buildSecurity(v: OutboundFormValues): SecurityConfig {
       reject_unknown_sni: null,
       master_key_log: null,
       ech_server_keys: null,
-      ech_config_list: null,
+      ech_config_list: orNull(v.tls_ech_config_list),
       curve_preferences: null,
       fingerprint: orNull(v.tls_fingerprint),
       verify_peer_cert_by_name:
@@ -668,6 +670,7 @@ export function outboundToForm(ob: CustomOutbound): OutboundFormValues {
     d.tls_fingerprint = s.fingerprint ?? 'chrome';
     d.tls_verify_peer_cert_by_name = s.verify_peer_cert_by_name ?? [];
     d.tls_pinned_peer_cert_sha256 = s.pinned_peer_cert_sha256 ?? [];
+    d.tls_ech_config_list = s.ech_config_list ?? '';
   } else if (s.kind === 'reality') {
     d.reality_server_name = s.server_names[0] ?? '';
     d.reality_public_key = s.public_key;

@@ -647,6 +647,9 @@ export const en: Dict = {
     tlsPcs: 'Pin cert SHA-256',
     tlsPcsHint:
       'Pin the upstream certificate by SHA-256 (hex or base64). Strict alternative to "verify by name". Leave empty to skip pinning.',
+    tlsEch: 'ECH config list',
+    tlsEchHint:
+      "The upstream server's public ECH config (base64, the ech parameter of its link). Encrypts the ClientHello so only the config's outer SNI shows. The server must hold the matching keys or the connection won't come up. Leave empty for no ECH.",
     securityReality: 'Reality',
     realityServerName: 'Server name (SNI)',
     realityServerNameHint: 'Must match an SNI the upstream Reality server accepts.',

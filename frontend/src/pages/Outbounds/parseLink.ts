@@ -137,6 +137,7 @@ export function parseOutboundLink(raw: string): Partial<OutboundFormValues> {
         .filter(Boolean);
     if (get('pcs')) out.tls_pinned_peer_cert_sha256 = list(get('pcs'));
     if (get('vcn')) out.tls_verify_peer_cert_by_name = list(get('vcn'));
+    if (get('ech')) out.tls_ech_config_list = get('ech');
   }
 
   // --- transport ---
@@ -218,6 +219,7 @@ function parseHysteriaLink(body: string): Partial<OutboundFormValues> {
     // equivalent for the typical self-signed hysteria server.
     out.tls_verify_peer_cert_by_name = [serverName];
   }
+  if (get('ech')) out.tls_ech_config_list = get('ech');
   // ALPN — hysteria2 is QUIC/h3, but honour whatever the link advertises.
   const alpn = get('alpn');
   out.tls_alpn = alpn ? alpn.split(',').map((s) => s.trim()).filter(Boolean) : [];

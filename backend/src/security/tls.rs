@@ -346,6 +346,13 @@ impl Security for TlsSecurity {
                 .filter(|s| !s.trim().is_empty())
                 .collect(),
             pinned_peer_cert_sha256,
+            // The ECH config the relay encrypts its ClientHello with — base64,
+            // or a DNS query spec, as xray's `ApplyECH` reads either.
+            ech_config_list: self
+                .ech_config_list
+                .as_deref()
+                .map_or("", str::trim)
+                .to_owned(),
             ..XrayTlsConfig::default()
         };
         Ok(Some(TypedMessage {
@@ -381,4 +388,26 @@ fn decode_cert_sha256(s: &str) -> anyhow::Result<Vec<u8>> {
         );
     }
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client_proto(tls: &TlsSecurity) -> XrayTlsConfig {
+        let msg = tls.build_client_settings().unwrap().unwrap();
+        XrayTlsConfig::decode(msg.value.as_slice()).unwrap()
+    }
+
+    /// A relay with an ECH config list hands it to the core; without one the
+    /// field stays empty, which xray reads as "no ECH".
+    #[test]
+    fn client_tls_carries_the_ech_config_list() {
+        let tls = TlsSecurity {
+            ech_config_list: Some(" AGn+DQBl ".into()),
+            ..TlsSecurity::default()
+        };
+        assert_eq!(client_proto(&tls).ech_config_list, "AGn+DQBl");
+        assert_eq!(client_proto(&TlsSecurity::default()).ech_config_list, "");
+    }
 }

@@ -188,14 +188,25 @@ pub fn build_hysteria2_share_link(
         })?;
         params.push(("pinSHA256".to_owned(), pin));
     }
-    // NO `ech=` for hysteria2. Unlike the TCP/XHTTP TLS listener, xray's
-    // hysteria2 QUIC handshake does not serve ECH, so advertising an ECH config
-    // makes the client attempt Encrypted Client Hello against a server that
-    // can't answer it — the QUIC/TLS handshake times out and the node shows dead
-    // (v2rayN `-1`). Verified end-to-end against a live server: the inbound
-    // connects with `ech` stripped and times out with it present. ECH stays on
-    // the vless/TLS builders where the listener actually serves it.
-    //
+    // ECH, under the same `ech=` the vless builder uses — v2rayN
+    // (`Hysteria2Fmt`) and libXray read it for hysteria2 too. The QUIC
+    // listener serves ECH since xray 26.11 (it used to time out, which is why
+    // this was once stripped). Only when the inbound holds the server keys:
+    // a config list the server can't decrypt fails every handshake, since the
+    // client rejects the fallback.
+    if let Some(ech) = tls
+        .ech_config_list
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && tls
+            .ech_server_keys
+            .as_deref()
+            .is_some_and(|k| !k.trim().is_empty())
+    {
+        params.push(("ech".to_owned(), ech.to_owned()));
+    }
+
     // Obfuscation and hopping, first in the standard params every hysteria2
     // client reads: Salamander is Hysteria 2's NATIVE obfs, so
     // `obfs=salamander&obfs-password=…`, and server-port hopping is `mport=`
@@ -1776,20 +1787,26 @@ mod tests {
         assert!(link.contains("ech=ECH_BYTES"), "got: {link}");
     }
 
-    /// Hysteria 2 must NOT advertise ECH even when the operator set it on the
-    /// TLS layer: xray's hy2 QUIC listener doesn't serve ECH, so a client that
-    /// honours `ech=` attempts Encrypted Client Hello against a server that can't
-    /// answer and the node goes dead (v2rayN `-1`). Verified end-to-end against a
-    /// live server. ECH stays on the vless/TLS builders where it works.
+    /// Hysteria 2 advertises ECH like vless does, but only while the inbound
+    /// holds the server keys: a config list it can't decrypt would make every
+    /// client handshake fail.
     #[test]
-    fn hysteria2_omits_ech_config_list() {
-        let inb = hy_inbound(TlsSecurity {
-            server_name: Some("hy.example.com".into()),
-            ech_config_list: Some("HY_ECH".into()),
+    fn hysteria2_carries_ech_only_with_server_keys() {
+        let with_keys = hy_inbound(TlsSecurity {
+            ech_config_list: Some("HY+ECH/".into()),
+            ech_server_keys: Some("SERVERKEYS".into()),
             ..tls_with_sni("hy.example.com")
         });
-        let link = build_share_link(&inb, &base_client(), "1.2.3.4").unwrap();
-        assert!(!link.contains("ech="), "hy2 must not carry ech: {link}");
+        let link = build_share_link(&with_keys, &base_client(), "1.2.3.4").unwrap();
+        assert!(link.contains("ech=HY%2BECH%2F"), "got: {link}");
+        assert!(!link.contains("SERVERKEYS"), "server keys leaked: {link}");
+
+        let no_keys = hy_inbound(TlsSecurity {
+            ech_config_list: Some("HY+ECH/".into()),
+            ..tls_with_sni("hy.example.com")
+        });
+        let link = build_share_link(&no_keys, &base_client(), "1.2.3.4").unwrap();
+        assert!(!link.contains("ech="), "no server keys, no ech: {link}");
     }
 
     /// IPv6 host in vless:// URL must be bracketed per RFC 3986.

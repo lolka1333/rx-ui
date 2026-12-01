@@ -206,6 +206,18 @@ describe('vless links', () => {
   });
 });
 
+describe('ECH from links', () => {
+  // Base64 with `+` and `/`, as `xray tls ech` prints it — percent-encoded in the link.
+  const ECH = 'AGn+DQBlAAAgACCc/RfS==';
+  it('reads ech on vless TLS and hysteria2 links', () => {
+    expect(parseOutboundLink(vless({ type: 'tcp', security: 'tls', sni: 'a.example.com', ech: ECH })).tls_ech_config_list).toBe(ECH);
+    expect(parseOutboundLink(hy2({ sni: 'hy.example.com', pinSHA256: 'ABCDEF', ech: ECH })).tls_ech_config_list).toBe(ECH);
+  });
+  it('leaves it unset when the link has none', () => {
+    expect(parseOutboundLink(hy2({ sni: 'hy.example.com', pinSHA256: 'ABCDEF' })).tls_ech_config_list).toBeUndefined();
+  });
+});
+
 describe('hysteria2 links', () => {
   it('reads auth, pinned certificate and alpn', () => {
     const out = parseOutboundLink(hy2({ sni: 'hy.example.com', pinSHA256: 'ABCDEF', alpn: 'h3' }));
