@@ -538,10 +538,32 @@ pub struct XicmpParams {
 
 impl XicmpParams {
     /// The addresses a client pings, trimmed the way xray parses them. The
-    /// only one of the two lists that may leave the panel: the share link
-    /// carries exactly this.
+    /// only one of the two lists that may leave the panel.
     pub fn client_ips(&self) -> Vec<String> {
         trimmed_addresses(&self.server_ips)
+    }
+
+    /// The `ips` a share link should carry for a link that connects to
+    /// `link_host`, or `None` to leave the key out.
+    ///
+    /// With no `ips` the xray client pings the address it dials — the link
+    /// host, already resolved if it is a domain (`xicmp/client.go` `WriteTo`
+    /// takes the IP of the `UDPAddr`). So the list only says something when
+    /// the link points at an IP literal that is not in it. Everywhere else it
+    /// is dropped, and not just for brevity: `V2Box` (iOS) rewrites a present
+    /// `ips` array into a string and the core then refuses the whole config.
+    pub fn share_ips(&self, link_host: &str) -> Option<Vec<String>> {
+        let ips = self.client_ips();
+        let host: std::net::IpAddr = link_host
+            .trim()
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse()
+            .ok()?;
+        let listed = ips
+            .iter()
+            .any(|ip| ip.parse::<std::net::IpAddr>().is_ok_and(|ip| ip == host));
+        (!ips.is_empty() && !listed).then_some(ips)
     }
 
     /// The XICMP proto for one end of the connection — see the struct docs for

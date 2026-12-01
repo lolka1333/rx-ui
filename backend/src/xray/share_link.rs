@@ -233,7 +233,7 @@ pub fn build_hysteria2_share_link(
     let mut body = if salamander.is_some() && !more_than_obfs {
         None
     } else {
-        finalmask_share_link_json(&inbound.finalmask)
+        finalmask_share_link_json(&inbound.finalmask, host)
     };
     let empty = || serde_json::json!({ "tcp": [], "udp": [] });
     if let Some(layer) = hop.and_then(crate::transports::udphop::UdpHop::share_json)
@@ -325,7 +325,7 @@ pub fn build_vless_share_link(
     // FinalMask, when active, rides along as `fm=` so the client app
     // configures the SAME wire-obfuscation symmetric to the server.
     // Inactive variants contribute nothing.
-    if let Some(pair) = finalmask_share_link_param(&inbound.finalmask) {
+    if let Some(pair) = finalmask_share_link_param(&inbound.finalmask, host) {
         params.push(pair);
     }
     // VLESS Reverse Proxy (xray 26.7.11): a portal client's reverse tag rides in
@@ -377,13 +377,13 @@ pub fn build_vless_share_link(
 /// Noise only `udp`. Empty arrays for the off-side keep the JSON shape
 /// stable so clients don't have to handle missing keys. Inactive masks
 /// return `None` and the caller skips the param.
-fn finalmask_share_link_param(fm: &FinalMask) -> Option<(String, String)> {
-    finalmask_share_link_json(fm).map(|body| ("fm".to_owned(), body.to_string()))
+fn finalmask_share_link_param(fm: &FinalMask, host: &str) -> Option<(String, String)> {
+    finalmask_share_link_json(fm, host).map(|body| ("fm".to_owned(), body.to_string()))
 }
 
 /// The `fm=` object itself, before it is serialised — the hysteria2 builder
 /// adds `quicParams` to it.
-fn finalmask_share_link_json(fm: &FinalMask) -> Option<serde_json::Value> {
+fn finalmask_share_link_json(fm: &FinalMask, host: &str) -> Option<serde_json::Value> {
     if !fm.is_active() {
         return None;
     }
@@ -480,11 +480,15 @@ fn finalmask_share_link_json(fm: &FinalMask) -> Option<serde_json::Value> {
         // XICMP ships the CLIENT half only. In xray's conf `ips` is the list
         // the client pings, i.e. `server_ips`; the server's allowlist of
         // client addresses never leaves the panel — read as a ping list it
-        // would point every client at the others.
-        FinalMask::Xicmp(p) => serde_json::json!({
-            "dgram": p.dgram,
-            "ips":   p.client_ips(),
-        }),
+        // would point every client at the others. And `ips` itself only when
+        // the link host does not already say it (`XicmpParams::share_ips`).
+        FinalMask::Xicmp(p) => {
+            let mut settings = serde_json::json!({ "dgram": p.dgram });
+            if let Some(ips) = p.share_ips(host) {
+                settings["ips"] = serde_json::json!(ips);
+            }
+            settings
+        }
         FinalMask::Xmc(p) => serde_json::json!({
             "hostname": p.hostname,
             "password": p.password,
@@ -1235,6 +1239,43 @@ mod tests {
         assert_eq!(layer["type"], "xicmp");
         assert_eq!(layer["settings"]["ips"], serde_json::json!(["203.0.113.9"]));
         assert_eq!(layer["settings"]["dgram"], true);
+    }
+
+    /// Without `ips` the client pings the host it dials, so the list rides
+    /// along only when the link points at an IP that is not in it. `V2Box`
+    /// turns any `ips` array into a string and the whole config fails to load.
+    #[test]
+    fn hysteria2_xicmp_ips_only_when_the_host_does_not_say_it() {
+        use crate::transports::finalmask::XicmpParams;
+        let link_ips = |server_ips: &[&str], host: &str| {
+            let mut inb = hy_inbound(tls_with_sni("hy.example.com"));
+            inb.finalmask = FinalMask::Xicmp(XicmpParams {
+                allowed_client_ips: vec![],
+                server_ips: server_ips.iter().map(|s| (*s).to_owned()).collect(),
+                dgram: true,
+            });
+            let fm = extract_fm(&build_share_link(&inb, &base_client(), host).unwrap());
+            assert_eq!(fm["udp"][0]["type"], "xicmp");
+            assert_eq!(fm["udp"][0]["settings"]["dgram"], true);
+            fm["udp"][0]["settings"].get("ips").cloned()
+        };
+        // Domain: the client resolves it and pings that.
+        assert_eq!(link_ips(&["203.0.113.9"], "msk1.example.com"), None);
+        // The host is one of the listed addresses.
+        assert_eq!(link_ips(&["203.0.113.9"], "203.0.113.9"), None);
+        assert_eq!(link_ips(&["2001:db8::9"], "[2001:db8::9]"), None);
+        assert_eq!(
+            link_ips(&["2001:db8::9", "203.0.113.9"], "2001:db8:0::9"),
+            None
+        );
+        // Nothing to ping but the host.
+        assert_eq!(link_ips(&[], "203.0.113.9"), None);
+        assert_eq!(link_ips(&[" "], "msk1.example.com"), None);
+        // An IP host the list does not cover: only the list can say it.
+        assert_eq!(
+            link_ips(&["203.0.113.9"], "198.51.100.1"),
+            Some(serde_json::json!(["203.0.113.9"]))
+        );
     }
 
     fn with_quic(mut inb: Inbound, q: crate::transports::quic::QuicParams) -> Inbound {
