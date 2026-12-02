@@ -84,3 +84,9 @@ export const PALETTES: Record<ThemeMode, Palette> = {
 export const SIDEBAR_WIDTH = 208;
 /** Collapsed rail: icons only. Not persisted, so the shell never draws it. */
 export const SIDEBAR_COLLAPSED = 64;
+/** Stacking of the phone menu: the drawer, and the toggle that rides its edge
+ *  one step above it. Pinned rather than left to antd, whose default for a
+ *  drawer moved to 1200 in v6 — over the toggle's old 1001, so the button sat
+ *  under the drawer's mask: dimmed, and every tap landed on the mask. Stays
+ *  under a modal (1100), so a dialog opened from anywhere covers the menu. */
+export const MOBILE_DRAWER_Z = 1000;

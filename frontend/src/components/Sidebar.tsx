@@ -20,6 +20,7 @@ import { useAuth } from '@/stores/auth';
 import { isPanelSettingsPage } from '@/stores/nav';
 import { useTheme } from '@/stores/theme';
 import { SidebarStatus } from './SidebarStatus';
+import { MOBILE_DRAWER_Z } from '@/theme/palette';
 import type { NavPage } from '@/stores/nav';
 
 const { Sider } = Layout;
@@ -280,6 +281,7 @@ export function Sidebar({
         open={drawerOpen}
         onClose={onDrawerClose}
         closable={false}
+        zIndex={MOBILE_DRAWER_Z}
         styles={{
           body: { padding: 0, display: 'flex', flexDirection: 'column' },
           header: { display: 'none' },

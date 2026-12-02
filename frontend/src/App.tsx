@@ -13,7 +13,7 @@ import { SubscriptionLanding } from '@/pages/SubscriptionLanding';
 import { useAuth } from '@/stores/auth';
 import { useNav, isNavPage, isSettingsPage, settingsSectionOf } from '@/stores/nav';
 import { LAYOUT_MAX_WIDTH, useLayoutWidth } from '@/stores/layoutWidth';
-import { SIDEBAR_WIDTH, SIDEBAR_COLLAPSED } from '@/theme/palette';
+import { SIDEBAR_WIDTH, SIDEBAR_COLLAPSED, MOBILE_DRAWER_Z } from '@/theme/palette';
 
 /** Public route detection. The backend's `/sub/{token}` falls through
  *  to the SPA when the caller asks for HTML (Accept: text/html and no
@@ -267,7 +267,8 @@ function AdminApp() {
             alignItems: 'center',
             justifyContent: 'center',
             fontSize: 12,
-            zIndex: 1001,
+            // Above the drawer and its mask — see MOBILE_DRAWER_Z.
+            zIndex: MOBILE_DRAWER_Z + 1,
             boxShadow: '0 2px 8px rgba(0,0,0,0.25)',
             padding: 0,
             outline: 'none',
