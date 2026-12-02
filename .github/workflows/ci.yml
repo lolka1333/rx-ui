@@ -23,6 +23,11 @@
 #   • pnpm build         — catches Vite-time issues (rolldown, manualChunks)
 #                          that pure `tsc` won't see
 #
+# Once the gates pass, the same commit is shipped two ways: the Docker image,
+# and standalone binaries (Linux x86_64/arm64, Windows x86_64) for hosts that
+# run the panel without Docker. Every run keeps the binaries as workflow
+# artifacts; a `v*` tag also publishes them as a GitHub Release.
+#
 # Caching: cargo registry + target/ and pnpm store are cached on the
 # Cargo.lock / pnpm-lock.yaml hash respectively. Speeds rebuilds from ~6 min
 # to ~90 sec on hit.
@@ -32,6 +37,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # A version tag runs the same gates, then releases what they passed.
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -180,6 +187,129 @@ jobs:
         # the rolldown manualChunks logic in vite.config.ts.
         run: pnpm run build
 
+      - name: Hand the SPA to the binary builds
+        # Every binary embeds this build. Producing it once here spares the
+        # platform jobs a Node + pnpm setup each, and they all ship the same
+        # bytes. (`uses:` steps ignore `working-directory`: path is from root.)
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  binaries:
+    name: Binary (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    needs: [backend, frontend]
+    strategy:
+      # One platform failing must not hide whether the others build.
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            bin: rx-ui
+          - name: linux-arm64
+            runner: ubuntu-24.04-arm
+            bin: rx-ui
+          - name: windows-x86_64
+            runner: windows-latest
+            bin: rx-ui.exe
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Fetch the SPA built by the frontend job
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: frontend/dist
+
+      - name: Cache cargo
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: release-${{ matrix.name }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: release-${{ matrix.name }}-
+
+      - name: Build (static musl, in Alpine)
+        if: runner.os == 'Linux'
+        # A musl binary carries its libc inside, so one file runs on any distro
+        # whatever its glibc. Built in Alpine rather than with Ubuntu's
+        # musl-tools: aws-lc includes <linux/random.h>, and musl-gcc's isolated
+        # include path has no kernel headers — Alpine's `linux-headers` does.
+        # The vendored protoc is a static binary, so it runs here too. The
+        # container writes as root; ownership is handed back so the cache
+        # step can save what it built.
+        run: |
+          docker run --rm \
+            -v "$PWD":/src -w /src \
+            -v "$HOME/.cargo/registry":/usr/local/cargo/registry \
+            -v "$HOME/.cargo/git":/usr/local/cargo/git \
+            -e SQLX_OFFLINE=true -e CARGO_INCREMENTAL=0 -e CARGO_TERM_COLOR=always \
+            rust:1.100-alpine \
+            sh -euc 'apk add --no-cache musl-dev linux-headers cmake make perl
+                     cargo build --release --locked --bin rx-ui'
+          sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cargo"
+          cp target/release/rx-ui rx-ui
+          file rx-ui
+          # A dynamic binary would quietly tie the download to this runner's libc.
+          file rx-ui | grep -Eq 'statically linked|static-pie linked'
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          SQLX_OFFLINE: "true"
+        run: |
+          rustup show
+          cargo build --release --locked --bin rx-ui
+          cp target/release/rx-ui.exe rx-ui.exe
+
+      - name: Smoke test — boots from an empty folder and serves the panel
+        # What a user does with the download: run it in a fresh directory. The
+        # first boot creates data/, migrates the DB and fetches xray-core
+        # before it listens, hence the generous wait.
+        shell: bash
+        run: |
+          # $PWD, not $GITHUB_WORKSPACE: on Windows the latter is a D:\a\... path.
+          bin="$PWD/${{ matrix.bin }}"
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          PANEL_PORT=18080 "$bin" > boot.log 2>&1 &
+          ok=
+          for _ in $(seq 90); do
+            if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:18080/ | grep -q 'id="root"'; then
+              ok=1; break
+            fi
+            sleep 2
+          done
+          kill %1 || true
+          cat boot.log
+          [ -n "$ok" ]
+
+      - name: Package
+        shell: bash
+        run: |
+          name="rx-ui-${{ matrix.name }}"
+          mkdir -p "pkg/$name" dist
+          cp "${{ matrix.bin }}" LICENSE NOTICE "pkg/$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            (cd pkg && 7z a -tzip "../dist/$name.zip" "$name" >/dev/null)
+          else
+            tar -C pkg -czf "dist/$name.tar.gz" "$name"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rx-ui-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest
@@ -214,9 +344,10 @@ jobs:
             }
 
       - name: Log in to GitHub Container Registry
-        # Push only from main; pull-request builds (including forks, which get a
-        # read-only token) validate the image without publishing.
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # Push only from main and version tags (the only pushes this workflow
+        # runs on); pull-request builds (including forks, which get a read-only
+        # token) validate the image without publishing.
+        if: github.event_name == 'push'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -229,10 +360,13 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           # `latest` tracks main; the immutable `sha-<commit>` tag lets a deploy
-          # pin an exact build.
+          # pin an exact build; a `v1.2.3` tag also lands as `1.2.3` and `1.2`,
+          # next to the binaries of the same release.
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=long
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
 
       - name: Build and push the production image
         # End-to-end check of the multi-stage Dockerfile: frontend build →
@@ -242,8 +376,43 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  release:
+    name: GitHub Release
+    # Version tags only. Waits for the image too, so a release never points at
+    # a version whose image failed to build.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [binaries, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release and upload its assets
+    steps:
+      - name: Collect the binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: rx-ui-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * | tee SHA256SUMS
+
+      - name: Publish
+        # Asset names carry no version, so
+        # releases/latest/download/rx-ui-linux-x86_64.tar.gz always resolves to
+        # the newest release. A tag with a suffix (v1.2.0-rc1) is marked a
+        # pre-release, which `latest` skips.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --generate-notes --verify-tag $pre

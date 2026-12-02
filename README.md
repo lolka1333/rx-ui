@@ -42,15 +42,28 @@ just works.
 
 ### Single-binary release (the easy way)
 
-Download (or build — see below) `rx-ui.exe`, drop it into a
-fresh folder, run it. That's it.
+No Docker needed: grab the archive for your platform from
+[Releases](https://github.com/lolka1333/rx-ui/releases/latest), unpack it
+into a fresh folder, run it. That's it.
+
+| Archive | Runs on |
+|---|---|
+| `rx-ui-linux-x86_64.tar.gz` | any x86_64 Linux (static build, no glibc version to match) |
+| `rx-ui-linux-arm64.tar.gz` | any arm64 Linux (static build) |
+| `rx-ui-windows-x86_64.zip` | Windows 10/11, Server 2016+ |
 
 ```bash
-./rx-ui.exe        # zero-config: nothing to set up
+curl -LO https://github.com/lolka1333/rx-ui/releases/latest/download/rx-ui-linux-x86_64.tar.gz
+tar xzf rx-ui-linux-x86_64.tar.gz && cd rx-ui-linux-x86_64
+./rx-ui     # zero-config: nothing else to set up
 ```
 
-On first start the binary auto-creates a `data/` directory next to
-itself and bootstraps everything:
+On Windows, unzip and run `rx-ui.exe`. The panel listens on
+`0.0.0.0:8080` — every interface. Behind a reverse proxy on the same host,
+set `PANEL_HOST=127.0.0.1`.
+
+On first start the binary auto-creates a `data/` directory in the
+folder it runs from and bootstraps everything:
 
 - `data/jwt_secret` — fresh 32-byte secret (so login sessions survive
   restarts). Delete the file to rotate.
@@ -61,6 +74,32 @@ itself and bootstraps everything:
   panel's settings.
 
 Open `http://localhost:8080` in a browser, log in, you're running.
+
+To keep it running on a Linux server, a systemd unit (the binary and its
+`data/` in `/opt/rx-ui`):
+
+```ini
+# /etc/systemd/system/rx-ui.service
+[Unit]
+Description=rx-ui
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/rx-ui
+ExecStart=/opt/rx-ui/rx-ui
+# Shut down through the same path as Ctrl+C.
+KillSignal=SIGINT
+Restart=on-failure
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+systemctl daemon-reload && systemctl enable --now rx-ui
+```
 
 ### Docker (compose)
 
