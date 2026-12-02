@@ -64,11 +64,11 @@ pub struct AppState {
     /// listener re-bind, and surfaced for logging.
     pub current_port: Arc<AtomicU16>,
     /// Interface the process bound at startup (`PANEL_HOST`, default
-    /// `127.0.0.1`). Every rebind reads it instead of picking its own: the
-    /// documented bare-metal setup is a panel on loopback behind a reverse
-    /// proxy, and a rebind that chose `0.0.0.0` on its own would put the admin
-    /// login on every interface the moment an operator changed the port — with
-    /// nothing in the UI to say so.
+    /// `0.0.0.0`). Every rebind reads it instead of picking its own: a panel
+    /// put on loopback behind a reverse proxy must stay there, and a rebind
+    /// that chose `0.0.0.0` on its own would put the admin login on every
+    /// interface the moment an operator changed the port — with nothing in
+    /// the UI to say so.
     pub bind_host: Arc<str>,
     /// `oneshot::Sender` that signals the current listener task to
     /// gracefully shut down. Replaced (and the old handle dropped /
@@ -190,7 +190,10 @@ async fn main() -> anyhow::Result<()> {
     // on first run drops them into ./data/xray/. Override with env vars to use
     // a system-wide xray (e.g. /usr/local/bin/xray managed by systemd).
     let (xray_binary, xray_config) = resolve_xray_paths();
-    let host = std::env::var("PANEL_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    // Every interface by default, as the Docker image always had it: a panel
+    // downloaded onto a server is opened from elsewhere. Behind a reverse
+    // proxy on the same host, set 127.0.0.1.
+    let host = std::env::var("PANEL_HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let env_port: u16 = std::env::var("PANEL_PORT")
         .ok()
         .and_then(|s| u16::from_str(&s).ok())

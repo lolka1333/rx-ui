@@ -133,7 +133,7 @@ override behaviour (e.g. systemd service with custom paths).
 |---|---|---|
 | `JWT_SECRET` | auto-generated, persisted to `data/jwt_secret` | HS256 secret for session tokens. Set explicitly if you manage secrets externally (Vault, env injection from systemd, etc.) |
 | `DATABASE_URL` | `sqlite://data/panel.db` | SQLite connection string |
-| `PANEL_HOST` | `127.0.0.1` | Backend bind host (set to `0.0.0.0` for LAN/public access) |
+| `PANEL_HOST` | `0.0.0.0` | Backend bind host (set to `127.0.0.1` behind a reverse proxy on the same host) |
 | `PANEL_PORT` | `8080` | Backend bind port |
 | `XRAY_BINARY` | `data/xray/xray.exe` (Win) or `data/xray/xray` (Unix) | xray executable path |
 | `XRAY_CONFIG` | `data/xray/config.json` | xray's bootstrap config (auto-generated on first run) |

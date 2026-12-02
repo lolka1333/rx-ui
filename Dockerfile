@@ -69,9 +69,9 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=backend /usr/local/bin/rx-ui /usr/local/bin/rx-ui
 
-# Container-friendly defaults. PANEL_HOST is the critical one: the binary
-# defaults to 127.0.0.1 (localhost-only), which is unreachable from outside
-# the container. All of these can be overridden via compose / .env.
+# Container defaults, spelled out (the binary's own are the same). PANEL_HOST
+# must stay 0.0.0.0: 127.0.0.1 is unreachable from outside the container. All
+# of these can be overridden via compose / .env.
 ENV PANEL_HOST=0.0.0.0 \
     PANEL_PORT=8080 \
     RUST_LOG=rx_ui=info,tower_http=info,sqlx=warn
