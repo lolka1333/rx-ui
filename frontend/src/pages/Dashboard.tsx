@@ -15,6 +15,7 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { XrayUpdatesModal } from '@/components/XrayUpdatesModal';
 import { LogsModal } from '@/components/LogsModal';
+import { BackupModal } from '@/components/BackupModal';
 import { ServerInfoCard } from '@/components/ServerInfoCard';
 import { useDashboardOverview } from '@/api/overview';
 import { useLoadState } from '@/api/loadState';
@@ -94,6 +95,7 @@ export function Dashboard() {
   const qc = useQueryClient();
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
+  const [backupOpen, setBackupOpen] = useState(false);
   const overview = useDashboardOverview();
   const { data } = overview;
   const page = useLoadState([overview]);
@@ -324,7 +326,7 @@ export function Dashboard() {
             icon={<DatabaseOutlined />}
             label={t('management.backup')}
             iconOnly={isMobileSm}
-            onClick={() => message.info(t('management.comingSoon'))}
+            onClick={() => setBackupOpen(true)}
           />
         </Row>
       </Card>
@@ -337,6 +339,7 @@ export function Dashboard() {
         currentVersion={data?.xray.version ?? null}
       />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
+      <BackupModal open={backupOpen} onClose={() => setBackupOpen(false)} />
     </div>
   );
 }

@@ -52,4 +52,30 @@
     animation: none;
   }
 }
-
+
+/* ====================================================================
+   Staggered entrance — blocks that arrive one after another inside a
+   panel that is already open (a backup's comparison rows, its warning).
+   Same curve as the content reveal; `--stagger` is the item's place in
+   the queue, 40 ms apart, and `both` keeps it hidden until its turn.
+   Paired with `.app-auto-height` (components/AutoHeight), which lets the
+   container grow to fit instead of jumping.
+   ==================================================================== */
+.app-stagger-in {
+  animation: app-content-reveal-enter 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 40ms);
+}
+
+.app-auto-height {
+  transition: height 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-stagger-in {
+    animation: none;
+  }
+
+  .app-auto-height {
+    transition: none;
+  }
+}

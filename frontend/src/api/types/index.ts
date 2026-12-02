@@ -82,3 +82,5 @@ export type {
   RoutingRule,
   SystemToken,
 } from './settings';
+
+export type { BackupCounts, BackupInspect, BackupSummary, RestoreResult } from './backup';

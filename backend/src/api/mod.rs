@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod backup;
 pub mod clients;
 pub mod dashboard;
 pub mod inbounds;
@@ -21,6 +22,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(static_assets::serve_index_root))
         .route("/api/health", get(|| async { "ok" }))
         .nest("/api/auth", auth::routes())
+        .nest("/api/backup", backup::routes())
         .nest("/api/dashboard", dashboard::routes())
         .nest("/api/inbounds", inbounds::routes())
         .nest("/api/keygen", keygen::routes())

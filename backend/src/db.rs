@@ -8,6 +8,10 @@ use std::time::Duration;
 
 pub type DbPool = SqlitePool;
 
+/// The embedded schema migrations. Shared: boot runs them on the live database,
+/// and a restore runs them on an uploaded backup to bring it to this schema.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
+
 /// Begin a transaction that holds the write lock from its first statement
 /// (`BEGIN IMMEDIATE`). Use it for any transaction that reads before it writes.
 ///
@@ -75,7 +79,7 @@ pub async fn init_pool(database_url: &str) -> anyhow::Result<DbPool> {
         .await
         .context("failed to open database")?;
 
-    sqlx::migrate!("./migrations")
+    MIGRATOR
         .run(&pool)
         .await
         .context("failed to run migrations")?;
