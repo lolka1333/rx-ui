@@ -54,15 +54,30 @@ async fn get_panel(
     _user: AuthUser,
     State(state): State<AppState>,
 ) -> AppResult<Json<PanelSettings>> {
-    Ok(Json(load_panel_settings(&state.db).await?))
+    let mut settings = load_panel_settings(&state.db).await?;
+    // The stored default means "never chosen", and the panel then listens on
+    // `PANEL_PORT` (see `main`). Show the port it is on: a save echoes this
+    // field back, and the stored 8080 would move the panel there.
+    if settings.panel_port == i32::from(DEFAULT_PANEL_PORT) {
+        settings.panel_port = i32::from(state.current_port.load(Ordering::Relaxed));
+    }
+    Ok(Json(settings))
 }
 
 async fn update_panel(
     _user: AuthUser,
     State(state): State<AppState>,
-    Json(body): Json<PanelSettingsUpdate>,
+    Json(mut body): Json<PanelSettingsUpdate>,
 ) -> AppResult<Json<serde_json::Value>> {
     let panel = validate_panel_update(&body)?;
+    // The running port echoed back from `get_panel` is not a choice: while the
+    // row holds the default, keep it there, so `PANEL_PORT` still decides at
+    // the next boot.
+    if panel.new_port == state.current_port.load(Ordering::Relaxed)
+        && load_for_boot(&state.db).await.0 == Some(DEFAULT_PANEL_PORT)
+    {
+        body.panel_port = i32::from(DEFAULT_PANEL_PORT);
+    }
     // The row as it stands, read once and shared by every helper below.
     let stored = read_stored_panel(&state.db).await?;
     // Validate custom rules + order up front, so a bad rule aborts before any
