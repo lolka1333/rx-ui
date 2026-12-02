@@ -35,6 +35,7 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
+import { TrafficCell } from '@/components/TrafficCell';
 import { fmtBytes } from '@/lib/format';
 import { useNav } from '@/stores/nav';
 import type { Client, NodeClientShare, NodeCreate, NodeState, NodeUpdate, NodeView } from '@/api/types';
@@ -244,19 +245,28 @@ export function Nodes() {
             {
               title: t('nodes.traffic'),
               key: 'traffic',
+              width: 200,
               render: (_, n) => {
                 if (!n.traffic.updated_at) {
                   return <Typography.Text type="secondary">{t('nodes.trafficNotRead')}</Typography.Text>;
                 }
+                // Moving while any of its clients is, as on the Clients page.
+                const live = (byNode.get(n.id) ?? []).some(
+                  ({ share }) => share.uplink_bps > 0 || share.downlink_bps > 0,
+                );
                 return (
                   <Tooltip
                     title={t('nodes.trafficReadAt', {
                       time: dayjs.utc(n.traffic.updated_at).local().format('DD.MM HH:mm:ss'),
                     })}
                   >
-                    <Typography.Text style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
-                      ↑ {fmtBytes(n.traffic.uplink_total)} ↓ {fmtBytes(n.traffic.downlink_total)}
-                    </Typography.Text>
+                    <div>
+                      <TrafficCell
+                        up={fmtBytes(n.traffic.uplink_total)}
+                        down={fmtBytes(n.traffic.downlink_total)}
+                        live={live}
+                      />
+                    </div>
                   </Tooltip>
                 );
               },
