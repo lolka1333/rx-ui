@@ -143,7 +143,12 @@ removed: Array<ClientBulkRemoved>,
  * Per-inbound xray gRPC errors. Empty in the happy path. The DB
  * is consistent regardless — these are reconciliation hints.
  */
-xray_failures: Array<ClientBulkXrayFailure>, };
+xray_failures: Array<ClientBulkXrayFailure>, 
+/**
+ * Nodes the user could not be put on (or taken off) — unreachable, or
+ * the node refused. This panel and the other nodes are written anyway.
+ */
+node_failures: Array<ClientNodeFailure>, };
 
 export type ClientBulkRemoved = { id: string, inbound_id: string, };
 
@@ -186,6 +191,8 @@ expires_at: string | null, };
  */
 export type ClientCreateGlobal = { inbound_id: string, email: string, uuid: string | null, auth: string | null, flow: string | null, note: string | null, traffic_limit_bytes: number | null, expires_at: string | null, };
 
+export type ClientNodeFailure = { node_name: string, message: string, };
+
 /**
  * Body for `PATCH /api/inbounds/{inbound_id}/clients/{client_id}`
  * and `PATCH /api/clients/{id}`.
@@ -211,7 +218,14 @@ traffic_limit_bytes: number | null | undefined,
  * `traffic_limit_bytes`: `Set` writes, `Clear` (explicit null) drops to
  * never-expires, `Unchanged` leaves it. ISO-8601 in, normalized on write.
  */
-expires_at: string | null | undefined, };
+expires_at: string | null | undefined, 
+/**
+ * With `enabled: false`: why. `shared_quota` is what a main panel sends
+ * when it stops a node's row over the user's limit across all servers —
+ * a stop only that panel lifts, since this one sees just its own share.
+ * `quota` / `expired` are accepted too. Absent ≡ a manual switch-off.
+ */
+disabled_reason?: string, };
 
 export type ShareLinkResponse = { link: string, 
 /**

@@ -50,6 +50,8 @@ pub struct XrayStatus {
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../frontend/src/api/types/stats.ts")]
 pub struct DashboardOverview {
+    /// This panel's own version — what a main panel reads off a node.
+    pub panel_version: String,
     pub system: SystemStats,
     pub xray: XrayStatus,
     pub inbounds_total: u32,

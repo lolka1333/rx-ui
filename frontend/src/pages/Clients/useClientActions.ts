@@ -109,6 +109,8 @@ export function useClientActions(setShareOpen: Dispatch<SetStateAction<ShareStat
       fanOut(rows, (r) => apiClient.post(`/clients/${r.id}/reset-traffic`)),
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ['clients-stats'] });
+      // The nodes' shares were zeroed too; don't show the old ones for a beat.
+      qc.invalidateQueries({ queryKey: ['nodes-traffic'] });
       // Always refetch `clients-global`: a successful reset against a
       // quota-disabled client flips `enabled` back on and clears
       // `disabled_reason` server-side. Without this the table row

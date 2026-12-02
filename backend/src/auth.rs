@@ -76,6 +76,7 @@ pub fn create_token(
         tv: token_version,
         exp: exp_ts,
         iat,
+        via_node_key: false,
     };
     let token = encode(&Header::default(), &claims, &keys.encoding)?;
     Ok(token)
@@ -105,6 +106,13 @@ where
         let token = header
             .strip_prefix("Bearer ")
             .ok_or(AppError::Unauthorized)?;
+
+        // A main panel managing this one as a node: a node key, not a session.
+        if token.starts_with(crate::api::nodes::key::NODE_KEY_PREFIX) {
+            return crate::api::nodes::key::claims_for(&app_state.db, token)
+                .await
+                .map(Self);
+        }
 
         let data = decode::<Claims>(token, &app_state.jwt.decoding, &Validation::default())
             .map_err(|_| AppError::Unauthorized)?;

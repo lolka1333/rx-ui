@@ -97,6 +97,35 @@ impl TrafficStore {
     pub async fn snapshot(&self) -> HashMap<String, TrafficSnapshot> {
         self.inner.read().await.clone()
     }
+
+    /// Drop an email's lifetime totals to zero after a traffic reset, until
+    /// the next tick rebuilds the entry from the (now zeroed) database.
+    pub async fn zero(&self, email: &str) {
+        if let Some(s) = self.inner.write().await.get_mut(email) {
+            s.uplink_total = 0;
+            s.downlink_total = 0;
+        }
+    }
+}
+
+/// What every email used beyond this panel's rows: on the nodes this panel
+/// manages, as last read, and here before it moved onto nodes only (see
+/// `api::nodes::traffic`). Empty on a panel with no nodes. A quota is the
+/// user's across every server, so it is checked against this plus the local
+/// total.
+pub async fn node_usage(db: &DbPool) -> HashMap<String, u64> {
+    sqlx::query_as::<_, (String, i64)>(
+        "SELECT email, COALESCE(SUM(used), 0) FROM ( \
+           SELECT email, uplink_total + downlink_total AS used FROM node_client_traffic \
+           UNION ALL SELECT email, uplink_total + downlink_total FROM departed_traffic) \
+         GROUP BY email",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(email, used)| (email, u64::try_from(used).unwrap_or(0)))
+    .collect()
 }
 
 /// Parse a stats counter name of shape `{prefix}{key}>>>traffic>>>{kind}` into
@@ -239,6 +268,8 @@ async fn poll_once(
     // run concurrently below, so a tick isn't serialized behind the gRPC + DB
     // round-trips of the emails that trip a rule.
     let mut enforce_batch: Vec<(&String, Option<&ClientMeta>, u64, u64)> = Vec::new();
+    // Read once per tick: what each email used on the managed nodes.
+    let elsewhere = node_usage(db).await;
     for email in all_emails {
         let (uplink, downlink) = xray_totals.get(email).copied().unwrap_or((0, 0));
         let (up_delta, down_delta, secs) =
@@ -283,6 +314,7 @@ async fn poll_once(
     // Borrow once as a Copy `&` so each future captures the reference, not the
     // owned set (which an `FnMut` closure can't move out repeatedly).
     let online_set = &online_set;
+    let elsewhere = &elsewhere;
     futures_util::stream::iter(enforce_batch)
         .for_each_concurrent(
             ENFORCE_CONCURRENCY,
@@ -293,7 +325,10 @@ async fn poll_once(
                 // check wouldn't see quota's flip and would redundantly re-UPDATE
                 // (and relabel `quota` -> `expired`). Quota is checked first, so a
                 // client tripping both is reported as `quota`.
-                if !maybe_enforce_quota(client, db, email, meta, up_delta, down_delta).await {
+                let on_nodes = elsewhere.get(email.as_str()).copied().unwrap_or(0);
+                if !maybe_enforce_quota(client, db, email, meta, (up_delta, down_delta), on_nodes)
+                    .await
+                {
                     maybe_enforce_expiry(client, db, email, meta).await;
                 }
             },
@@ -506,8 +541,10 @@ async fn maybe_enforce_quota(
     db: &DbPool,
     email: &str,
     meta: Option<&ClientMeta>,
-    up_delta: u64,
-    down_delta: u64,
+    (up_delta, down_delta): (u64, u64),
+    // What the same email used on the managed nodes: the limit is the user's
+    // across every server, not this one's share of it.
+    on_nodes: u64,
 ) -> bool {
     let Some(meta) = meta else { return false };
     if !meta.enabled {
@@ -518,7 +555,7 @@ async fn maybe_enforce_quota(
     };
     let new_up = meta.uplink_total + up_delta;
     let new_down = meta.downlink_total + down_delta;
-    if new_up + new_down < limit {
+    if new_up + new_down + on_nodes < limit {
         return false;
     }
     // Disable EVERY row for this email — the client's on/off state is a
@@ -541,7 +578,7 @@ async fn maybe_enforce_quota(
     }
     remove_user_everywhere(client, &meta.inbound_tags, email, "quota").await;
     tracing::info!(
-        "traffic poller: quota reached for {email} ({} bytes, limit {limit}), removed from {} inbound(s)",
+        "traffic poller: quota reached for {email} ({} bytes here, {on_nodes} on nodes, limit {limit}), removed from {} inbound(s)",
         new_up + new_down,
         meta.inbound_tags.len()
     );

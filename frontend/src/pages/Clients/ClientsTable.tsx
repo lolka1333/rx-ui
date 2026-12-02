@@ -1,7 +1,13 @@
 /** The clients table: one row per email, with the live state and the
  *  per-user actions. */
-import { Button, Popconfirm, Popover, Space, Switch, Table, Tag, Typography } from 'antd';
-import { DeleteOutlined, EditOutlined, ShareAltOutlined, UndoOutlined } from '@ant-design/icons';
+import { Button, Popconfirm, Popover, Space, Switch, Table, Tag, Tooltip, Typography } from 'antd';
+import {
+  ClusterOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  ShareAltOutlined,
+  UndoOutlined,
+} from '@ant-design/icons';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
@@ -10,6 +16,7 @@ import { TrafficCell } from '@/components/TrafficCell';
 import { fmtBytes } from '@/lib/format';
 import type { Client, Inbound } from '@/api/types';
 import type { TrafficSnapshotMap, ClientGroup } from './groups';
+import type { NodeSharesMap } from './nodeTraffic';
 import type { ClientActions } from './useClientActions';
 import { fitCount } from './tagFit';
 
@@ -21,6 +28,8 @@ export function ClientsTable({
   groups,
   clientsCount,
   stats,
+  localStats,
+  nodeShares,
   inboundById,
   onPickInbound,
   onEdit,
@@ -29,7 +38,11 @@ export function ClientsTable({
   groups: ClientGroup[];
   /** Rows before any filter: tells "no clients" from "none match". */
   clientsCount: number;
+  /** This server plus every node — what the cells show. */
   stats: TrafficSnapshotMap;
+  /** This server alone, and each node's share: the traffic cell's breakdown. */
+  localStats?: TrafficSnapshotMap;
+  nodeShares?: NodeSharesMap;
   inboundById: Map<string, Inbound>;
   onPickInbound: (id: string) => void;
   onEdit: (client: Client) => void;
@@ -210,14 +223,60 @@ export function ClientsTable({
             }
             const live =
               g.anyEnabled && (s.uplink_bps > 0 || s.downlink_bps > 0);
-            return (
+            // An empty node id is this server's own share: what the user used
+            // here before it was moved onto nodes only.
+            const all = nodeShares?.[g.email] ?? [];
+            const shares = all.filter((n) => n.node_id !== '');
+            const before = all.find((n) => n.node_id === '');
+            const cell = (
               <TrafficCell
                 live={live}
                 up={fmtBytes(s.uplink_total)}
                 down={fmtBytes(s.downlink_total)}
                 used={s.uplink_total + s.downlink_total}
                 limit={g.totalLimit}
+                extra={
+                  shares.length ? (
+                    <ClusterOutlined
+                      aria-label={t('clients.trafficAcrossNodes', { count: shares.length + 1 })}
+                      style={{ color: 'var(--text-3)', marginInlineStart: 6 }}
+                    />
+                  ) : undefined
+                }
               />
+            );
+            if (!shares.length) return cell;
+            // The figure is a sum over servers: say so, and say what each
+            // one contributed, so a total that jumped is explainable.
+            const here = localStats?.[g.email];
+            const hereUp = (here?.uplink_total ?? 0) + (before?.uplink_total ?? 0);
+            const hereDown = (here?.downlink_total ?? 0) + (before?.downlink_total ?? 0);
+            return (
+              <Tooltip
+                title={
+                  <div style={{ display: 'grid', gridTemplateColumns: 'auto auto', gap: '2px 12px', fontSize: 12 }}>
+                    <span>{t('clients.trafficHere')}</span>
+                    <span style={{ whiteSpace: 'nowrap' }}>
+                      ↑ {fmtBytes(hereUp)} ↓ {fmtBytes(hereDown)}
+                    </span>
+                    {shares.map((n) => (
+                      <span key={n.node_id} style={{ display: 'contents' }}>
+                        <span>
+                          {n.node_name}
+                          {n.gone
+                            ? ` (${t('clients.trafficGone')})`
+                            : !n.fresh && ` (${t('clients.trafficStale')})`}
+                        </span>
+                        <span style={{ whiteSpace: 'nowrap' }}>
+                          ↑ {fmtBytes(n.uplink_total)} ↓ {fmtBytes(n.downlink_total)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                }
+              >
+                <div>{cell}</div>
+              </Tooltip>
             );
           },
         },

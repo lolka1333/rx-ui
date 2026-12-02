@@ -8,6 +8,7 @@ import { Inbounds } from '@/pages/Inbounds';
 import { Outbounds } from '@/pages/Outbounds';
 import { Clients } from '@/pages/Clients';
 import { Rules } from '@/pages/Rules';
+import { Nodes } from '@/pages/Nodes';
 import { Settings } from '@/pages/Settings';
 import { SubscriptionLanding } from '@/pages/SubscriptionLanding';
 import { useAuth } from '@/stores/auth';
@@ -154,6 +155,7 @@ function AdminApp() {
   const outboundsPage = useMemo(() => <Outbounds />, []);
   const rulesPage = useMemo(() => <Rules />, []);
   const clientsPage = useMemo(() => <Clients />, []);
+  const nodesPage = useMemo(() => <Nodes />, []);
   // Settings is a full-width page now, driven by the sidebar's accordion.
   // `section` picks which category shows; all sections stay mounted inside so
   // the cross-section "save all" dirty registry survives switching. Defaults to
@@ -228,6 +230,12 @@ function AdminApp() {
             style={{ display: current === 'clients' ? 'block' : 'none' }}
           >
             {clientsPage}
+          </div>
+          <div
+            className="app-page-fade"
+            style={{ display: current === 'nodes' ? 'block' : 'none' }}
+          >
+            {nodesPage}
           </div>
           {/* No `app-page-fade` here, unlike the four above: this one wrapper
               holds BOTH settings pages, so its display never changes when the

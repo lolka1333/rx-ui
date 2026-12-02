@@ -229,8 +229,15 @@ async fn subscription(
     // Resolve the token to a client row. 404 is intentional — we want
     // an attacker probing random tokens to see the same "no such URL"
     // response a typo would produce, not a "valid format but not found".
-    let Some(owner_email) = owner_of_token(&state.db, &token).await? else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
+    //
+    // A user only on managed nodes has no token here; its rows carry the
+    // nodes' tokens, which this panel accepts too (`nodes::subscription`).
+    let owner_email = match owner_of_token(&state.db, &token).await? {
+        Some(email) => email,
+        None => match crate::api::nodes::subscription::owner_of_node_token(&state, &token).await {
+            Some(email) => email,
+            None => return Ok(StatusCode::NOT_FOUND.into_response()),
+        },
     };
 
     // Aggregate every enabled client row that shares the email. The
@@ -280,7 +287,10 @@ async fn subscription(
     inbound_ids.dedup();
     let inbounds = super::inbounds::fetch_inbounds_batch(&state, &inbound_ids).await?;
 
-    let host = if subscription_cfg.host_override.is_empty() {
+    let host = if rows.is_empty() {
+        // Only on nodes: no local link needs a host of this panel.
+        String::new()
+    } else if subscription_cfg.host_override.is_empty() {
         // No detected address and no override means there is no host to put in
         // a share-link. Defaulting to `""` produced `vless://<uuid>@:443?…` for
         // every profile in the bundle — a 200 the client app imports happily and
@@ -295,7 +305,24 @@ async fn subscription(
     } else {
         subscription_cfg.host_override
     };
-    let bundle = build_bundle(&rows, &inbounds, &host);
+    let mut bundle = build_bundle(&rows, &inbounds, &host);
+    // The same user on the managed nodes: their links after the local ones,
+    // and what it used there in the usage header — the total its limit is
+    // held to. A user only on nodes takes its limit and expiry from there.
+    let (node_up, node_down, node_limit, node_expire) =
+        crate::api::nodes::subscription::usage(&state, &owner_email).await;
+    bundle.upload += node_up;
+    bundle.download += node_down;
+    if rows.is_empty() {
+        bundle.header_total = node_limit.unwrap_or(0);
+        bundle.header_expire = node_expire
+            .as_deref()
+            .and_then(|e| chrono::NaiveDateTime::parse_from_str(e, "%Y-%m-%d %H:%M:%S").ok())
+            .map_or(0, |dt| dt.and_utc().timestamp());
+    }
+    bundle
+        .links
+        .extend(crate::api::nodes::subscription::links_for(&state, &owner_email).await);
     let mut headers = build_response_headers(
         &owner_email,
         &token,

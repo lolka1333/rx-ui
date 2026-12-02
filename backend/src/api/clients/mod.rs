@@ -13,8 +13,9 @@
 //! operator can pre-stage clients); the xray side is skipped then, because the
 //! inbound has no handler to update.
 
-mod user;
+pub mod user;
 
+use crate::api::nodes::remote;
 use crate::{
     AppState,
     auth::AuthUser,
@@ -87,7 +88,7 @@ pub fn routes_global() -> Router<AppState> {
 /// every installed link — otherwise fresh. Whether it is switched on is not
 /// this endpoint's to change; that is the row toggle's.
 async fn bulk_assign(
-    _user: AuthUser,
+    user: AuthUser,
     State(state): State<AppState>,
     Json(body): Json<ClientBulkAssign>,
 ) -> AppResult<Json<ClientBulkAssignResult>> {
@@ -108,18 +109,54 @@ async fn bulk_assign(
                 .to_owned(),
         ));
     }
-    let mut target = body.inbound_ids.clone();
+    // Node inbounds (`node:<node>:<id>`) are written by their nodes; the rest
+    // are this panel's. Both halves are validated before anything is written.
+    let mut target: Vec<String> = body
+        .inbound_ids
+        .iter()
+        .filter(|id| remote::parse(id).is_none())
+        .cloned()
+        .collect();
     target.sort();
     target.dedup();
     let inbounds = super::inbounds::fetch_inbounds_batch(&state, &target).await?;
     if inbounds.len() != target.len() {
         return Err(AppError::NotFound);
     }
+    let mut node_ids: Vec<&str> = body
+        .inbound_ids
+        .iter()
+        .map(String::as_str)
+        .filter(|id| remote::parse(id).is_some())
+        .collect();
+    node_ids.sort_unstable();
+    node_ids.dedup();
+    // A panel managing this one writes this panel's rows only. Its write names
+    // none of the nodes this panel manages in turn, and spreading it to them
+    // would take the user off every one.
+    let node_targets = if user.0.via_node_key {
+        if !node_ids.is_empty() {
+            return Err(AppError::BadRequest(
+                "a managing panel assigns this panel's own inbounds only".to_owned(),
+            ));
+        }
+        None
+    } else {
+        Some(remote::resolve_targets(&state, &node_ids).await?)
+    };
+    let to_hysteria_node = node_targets.iter().flatten().any(|t| t.2);
 
     // Validated before anything is written: a malformed uuid would otherwise
     // surface as xray's AddUser failure, after the rows already hold it.
     let caller_uuid = parse_optional_uuid(body.uuid.as_deref())?;
     let stored = user::load_user(&state.db, &email).await?;
+    // A user that so far lives only on nodes keeps the credentials it has
+    // there: one person, one uuid and secret on every server.
+    let on_nodes = if stored.is_none() {
+        remote::existing_credentials(&state, &email).await
+    } else {
+        None
+    };
     let (enabled, disabled_reason) = stored.as_ref().map_or((true, None), |s| {
         (s.fields.enabled, s.fields.disabled_reason.clone())
     });
@@ -127,11 +164,14 @@ async fn bulk_assign(
         uuid: caller_uuid
             .map(str::to_owned)
             .or_else(|| stored.as_ref().map(|s| s.fields.uuid.clone()))
+            .or_else(|| on_nodes.as_ref().map(|(uuid, _)| uuid.clone()))
             .unwrap_or_else(|| user::UserFields::new_user().uuid),
         auth: user::resolve_auth(
-            body.auth.as_deref(),
+            body.auth
+                .as_deref()
+                .or_else(|| on_nodes.as_ref().and_then(|(_, auth)| auth.as_deref())),
             stored.as_ref(),
-            inbounds.values().any(is_hysteria),
+            inbounds.values().any(is_hysteria) || to_hysteria_node,
         ),
         flow: body.flow.clone(),
         reverse_tag: normalize_reverse_tag(&state, body.reverse_tag.as_deref()).await?,
@@ -141,22 +181,92 @@ async fn bulk_assign(
         enabled,
         disabled_reason,
     };
-    let applied = user::apply_user(
+    let expires_at = body.expires_at.clone();
+    let (applied, node_failures) = write_everywhere(
         &state,
-        &user::UserWrite {
+        stored.as_ref(),
+        user::UserWrite {
             email,
             rename_from: None,
             fields,
             inbounds,
         },
+        expires_at,
+        node_targets.as_deref(),
     )
     .await?;
+    // A limit raised or cleared takes the shared stop off the nodes now, not
+    // on the poller's next beat (this panel's rows came back in the write).
+    crate::api::nodes::quota::enforce(&state).await;
     Ok(Json(ClientBulkAssignResult {
         created: applied.created,
         updated: applied.updated,
         removed: applied.removed,
         xray_failures: applied.xray_failures,
+        node_failures,
     }))
+}
+
+/// The user's write on every server `bulk-assign` names: this panel's rows
+/// (`w`) and the nodes' (`node_targets`), with the same credentials everywhere.
+/// `None` leaves the nodes alone.
+async fn write_everywhere(
+    state: &AppState,
+    stored: Option<&user::StoredUser>,
+    w: user::UserWrite,
+    expires_at: Option<String>,
+    node_targets: Option<&[(String, String, bool)]>,
+) -> AppResult<(user::Applied, Vec<crate::models::ClientNodeFailure>)> {
+    let node_user = remote::RemoteUser {
+        email: w.email.clone(),
+        uuid: w.fields.uuid.clone(),
+        auth: w.fields.auth.clone(),
+        flow: w.fields.flow.clone(),
+        reverse_tag: w.fields.reverse_tag.clone(),
+        note: w.fields.note.clone(),
+        traffic_limit_bytes: w.fields.traffic_limit_bytes,
+        expires_at,
+        // Only a stop by hand travels. A quota stop is the shared quota's to
+        // make there, under the reason only this panel lifts; an expiry the
+        // node applies itself, it has the date. Sent as a plain switch-off,
+        // either would stay off for good.
+        switched_off: !w.fields.enabled
+            && !matches!(
+                w.fields.disabled_reason.as_deref(),
+                Some("quota" | "expired")
+            ),
+    };
+    let node_user = &node_user;
+    let on_nodes = || async move {
+        match node_targets {
+            Some(targets) => remote::assign(state, node_user, targets).await,
+            None => Vec::new(),
+        }
+    };
+    Ok(match (stored, w.inbounds.is_empty()) {
+        // Moving off this panel onto nodes only: the nodes first, and the rows
+        // here go only once every node took the user — a node that failed must
+        // not leave the user on no server at all.
+        (Some(stored), true) => {
+            let failures = on_nodes().await;
+            let removed = if failures.is_empty() {
+                remove_local_user(state, stored).await?
+            } else {
+                Vec::new()
+            };
+            let applied = user::Applied {
+                removed,
+                ..user::Applied::default()
+            };
+            (applied, failures)
+        }
+        // Only on nodes, and was: nothing to write here.
+        (None, true) => (user::Applied::default(), on_nodes().await),
+        _ => {
+            let applied = user::apply_user(state, &w).await?;
+            (applied, on_nodes().await)
+        }
+    })
 }
 
 const fn is_hysteria(inbound: &crate::models::Inbound) -> bool {
@@ -198,6 +308,7 @@ async fn rotate_sub_token(
         .await?
         .ok_or(AppError::NotFound)?;
     crate::api::subscription::rotate_token_for_email_on(&mut tx, &email).await?;
+    crate::api::nodes::subscription::drop_kept_tokens(&mut *tx, &email).await?;
     tx.commit().await?;
     let row = read_row(&state, &inbound_id, &id).await?;
     Ok(Json(row_to_client(row)))
@@ -321,6 +432,13 @@ async fn reset_traffic(
     // No baseline reset needed: the poller computes deltas against the
     // previous xray-counter value, not the DB total, so the cap cannot re-trip
     // on stale numbers right after the wipe.
+    // The live snapshot is zeroed too, not left for the next tick: a main panel
+    // reads it to add this server to the user's shared total, and the old
+    // figure would stop the user again the moment after the reset.
+    state.traffic.zero(&email).await;
+    // A reset is the user's everywhere: what it used on nodes it has since
+    // left counts toward its limit until now (see `nodes::traffic`).
+    crate::api::nodes::traffic::zero_departed(&state.db, &email).await?;
 
     // Writing the user back as it is runs the shared recheck, which lifts a
     // quota stop now that the usage is zero and pushes the rows that come back.
@@ -783,9 +901,20 @@ async fn update(
     }
     if let Some(enabled) = body.enabled {
         // A manual switch says so, which is what keeps the poller's automatic
-        // re-enable (quota / expiry) from undoing it.
+        // re-enable (quota / expiry) from undoing it. A main panel stopping a
+        // node's row names the automatic reason instead, so the row comes back
+        // the way a locally stopped one does.
+        let reason = match body.disabled_reason.as_deref() {
+            None | Some("manual") => "manual",
+            Some(r @ ("quota" | "expired" | crate::api::nodes::quota::SHARED_QUOTA)) => r,
+            Some(other) => {
+                return Err(AppError::BadRequest(format!(
+                    "disabled_reason must be manual, quota, expired or shared_quota, got {other:?}"
+                )));
+            }
+        };
         f.enabled = enabled;
-        f.disabled_reason = (!enabled).then(|| "manual".to_owned());
+        f.disabled_reason = (!enabled).then(|| reason.to_owned());
     }
     let email = match body.email.as_deref().map(str::trim) {
         Some("") => return Err(AppError::BadRequest("email is required".to_owned())),
@@ -825,7 +954,56 @@ async fn delete(
     State(state): State<AppState>,
     Path((inbound_id, id)): Path<(String, String)>,
 ) -> AppResult<StatusCode> {
-    let (inbound_tag, inbound_enabled) = inbound_tag_and_enabled(&state, &inbound_id).await?;
+    delete_row(&state, &inbound_id, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Take a user off this panel for good, when the form moves it onto nodes only:
+/// every row goes, and xray drops it. The subscription URLs it had here are kept
+/// pointing at it (`node_user_tokens`), so the user's app keeps working, and
+/// what it used here keeps counting against its limit (`departed_traffic`).
+async fn remove_local_user(
+    state: &AppState,
+    stored: &user::StoredUser,
+) -> AppResult<Vec<crate::models::ClientBulkRemoved>> {
+    let email = stored.rows.first().map_or("", |r| r.email.as_str());
+    let mut tokens: Vec<String> = stored.rows.iter().map(|r| r.sub_token.clone()).collect();
+    tokens.extend(
+        sqlx::query_scalar::<_, String>("SELECT token FROM sub_token_aliases WHERE email = ?")
+            .bind(email)
+            .fetch_all(&state.db)
+            .await?,
+    );
+    tokens.sort();
+    tokens.dedup();
+    for token in &tokens {
+        crate::api::nodes::subscription::keep_token(&state.db, token, email).await?;
+    }
+    // Read now, not from `stored`: the poller may have credited bytes since.
+    let (up, down): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(MAX(uplink_total), 0), COALESCE(MAX(downlink_total), 0) \
+         FROM clients WHERE email = ?",
+    )
+    .bind(email)
+    .fetch_one(&state.db)
+    .await?;
+    let mut removed = Vec::with_capacity(stored.rows.len());
+    for row in &stored.rows {
+        delete_row(state, &row.inbound_id, &row.id).await?;
+        removed.push(crate::models::ClientBulkRemoved {
+            id: row.id.clone(),
+            inbound_id: row.inbound_id.clone(),
+        });
+    }
+    // Kept once the rows are gone: kept first, a failed delete would leave the
+    // bytes counted twice.
+    crate::api::nodes::traffic::keep_departed(&state.db, email, up, down).await?;
+    Ok(removed)
+}
+
+/// Remove one row, from xray first when it is live there.
+async fn delete_row(state: &AppState, inbound_id: &str, id: &str) -> AppResult<()> {
+    let (inbound_tag, inbound_enabled) = inbound_tag_and_enabled(state, inbound_id).await?;
 
     let row = sqlx::query!(
         "SELECT email, enabled FROM clients WHERE id = ? AND inbound_id = ?",
@@ -853,7 +1031,7 @@ async fn delete(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound);
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 // =============================================================================
@@ -969,6 +1147,20 @@ async fn list_global(
         })
         .map(row_to_client)
         .collect();
+    // The nodes' clients sit beside this panel's (see `nodes::remote`), under
+    // the same filters.
+    let remote = remote::clients(&state).await.into_iter().filter(|c| {
+        filters
+            .inbound_id
+            .as_ref()
+            .is_none_or(|inb| &c.inbound_id == inb)
+            && filters.enabled.is_none_or(|en| c.enabled == en)
+            && email_needle
+                .as_ref()
+                .is_none_or(|needle| c.email.to_lowercase().contains(needle))
+    });
+    let mut out = out;
+    out.extend(remote);
     Ok(Json(out))
 }
 

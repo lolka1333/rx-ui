@@ -79,7 +79,9 @@ export function groupClients(
     const allEnabled = rows.every((r) => r.enabled);
     const anyEnabled = rows.some((r) => r.enabled);
     const anyDisabledByQuota = rows.some(
-      (r) => !r.enabled && r.disabled_reason === 'quota',
+      // `shared_quota`: a node's row stopped by the main panel over the user's
+      // limit across every server — the same stop, held elsewhere.
+      (r) => !r.enabled && (r.disabled_reason === 'quota' || r.disabled_reason === 'shared_quota'),
     );
     const anyDisabledByExpiry = rows.some(
       (r) => !r.enabled && r.disabled_reason === 'expired',

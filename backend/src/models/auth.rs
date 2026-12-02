@@ -396,4 +396,9 @@ pub struct Claims {
     // silently producing a 0-valued (= already-expired or eternal) token.
     pub exp: u64,
     pub iat: u64,
+    /// The caller is a panel managing this one, with its node key — never part
+    /// of a token. A write it makes is about this panel only: it must not
+    /// spread on to the nodes this panel manages in turn.
+    #[serde(skip)]
+    pub via_node_key: bool,
 }

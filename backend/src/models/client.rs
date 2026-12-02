@@ -162,6 +162,13 @@ pub struct ClientUpdate {
     #[serde(default)]
     #[ts(type = "string | null | undefined")]
     pub expires_at: PatchField<String>,
+    /// With `enabled: false`: why. `shared_quota` is what a main panel sends
+    /// when it stops a node's row over the user's limit across all servers —
+    /// a stop only that panel lifts, since this one sees just its own share.
+    /// `quota` / `expired` are accepted too. Absent ≡ a manual switch-off.
+    #[serde(default)]
+    #[ts(optional)]
+    pub disabled_reason: Option<String>,
 }
 
 /// Body for the top-level `POST /api/clients`.
@@ -239,6 +246,16 @@ pub struct ClientBulkAssignResult {
     /// Per-inbound xray gRPC errors. Empty in the happy path. The DB
     /// is consistent regardless — these are reconciliation hints.
     pub xray_failures: Vec<ClientBulkXrayFailure>,
+    /// Nodes the user could not be put on (or taken off) — unreachable, or
+    /// the node refused. This panel and the other nodes are written anyway.
+    pub node_failures: Vec<ClientNodeFailure>,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export, export_to = "../../frontend/src/api/types/client.ts")]
+pub struct ClientNodeFailure {
+    pub node_name: String,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize, TS)]

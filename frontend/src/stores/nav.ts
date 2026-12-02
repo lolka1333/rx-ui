@@ -35,6 +35,7 @@ export type NavPage =
   | 'outbounds'
   | 'rules'
   | 'clients'
+  | 'nodes'
   | SettingsPage;
 
 const VALID_PAGES: ReadonlySet<NavPage> = new Set<NavPage>([
@@ -43,6 +44,7 @@ const VALID_PAGES: ReadonlySet<NavPage> = new Set<NavPage>([
   'inbounds',
   'outbounds',
   'clients',
+  'nodes',
   ...SETTINGS_SECTIONS.map((s): SettingsPage => `settings-${s}`),
 ]);
 

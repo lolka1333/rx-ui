@@ -21,6 +21,7 @@ import type { RoutingApplyResult } from '@/lib/routingReport';
 import { type DirtyHandle, differsFromSaved, useSectionDirtyPublish } from './dirty';
 import { SectionFrame, FieldLabel, FieldGroup } from './fields';
 import { normaliseClientPrefix } from './prefix';
+import { NodeKeyGroup } from './NodeKeyGroup';
 
 interface PanelAccessFormValues {
   panel_port: number;
@@ -186,6 +187,8 @@ export function AccessSection({
           locale is a per-browser preference persisted in localStorage by
           `useLocale`, not a server-side panel setting, so it skips the
           dirty-bar / Save flow and applies immediately on change. */}
+      {/* Issue/revoke act at once, so this too sits outside the form. */}
+      {data && <NodeKeyGroup />}
       {data && <InterfacePrefs />}
     </SectionFrame>
   );

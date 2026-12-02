@@ -5,7 +5,7 @@
  * identity (bulk-assign keys on it), so changing it here would spawn a NEW
  * client rather than rename the existing one.
  */
-import { Form, Input, InputNumber, Modal, Select, Space, Typography, App, DatePicker } from 'antd';
+import { Form, Input, InputNumber, Modal, Select, Space, Typography, App, DatePicker, type SelectProps } from 'antd';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -111,7 +111,9 @@ export function ClientFormModal({
         traffic_limit_bytes: trafficLimitBytes,
         expires_at: values.expires_at ? values.expires_at.toISOString() : null,
       };
-      return (await apiClient.post<ClientBulkAssignResult>('/clients/bulk-assign', body))
+      // Nodes are written in the same call, each with its own 5 s bound; past
+      // the global 15 s a slow node would read as a failed save that went through.
+      return (await apiClient.post<ClientBulkAssignResult>('/clients/bulk-assign', body, { timeout: 60_000 }))
         .data;
     },
     onSuccess: (result) => {
@@ -126,6 +128,11 @@ export function ClientFormModal({
       // DB succeeded, but one or more xray gRPC pushes didn't — the
       // operator needs to know so they can hit "Restart xray" instead
       // of watching the affected users silently fail to connect.
+      // This panel and the other nodes are written regardless; a node that
+      // could not be reached keeps the old state until the form is saved again.
+      for (const f of result.node_failures) {
+        message.warning(t('clients.nodeDrift', { node: f.node_name, message: f.message }), 10);
+      }
       if (result.xray_failures.length > 0) {
         const tags = result.xray_failures.map((f) => f.inbound_tag).join(', ');
         // 8 s timeout (default is 3 s) — this is an actionable
@@ -138,6 +145,26 @@ export function ClientFormModal({
     onError: (err: unknown) =>
       message.error(apiErrorMessage(err) ?? t('clients.saveError')),
   });
+
+  // This panel's inbounds, then each node's under its name. Flat while there
+  // are no nodes, as before.
+  const inboundOptions = useMemo((): SelectProps['options'] => {
+    const local = inbounds.filter((ib) => !ib.id.startsWith('node:'));
+    const byNode = new Map<string, { value: string; label: string }[]>();
+    for (const ib of inbounds) {
+      if (!ib.id.startsWith('node:')) continue;
+      const name = (ib as Inbound & { node_name?: string }).node_name ?? '?';
+      const list = byNode.get(name) ?? [];
+      list.push({ value: ib.id, label: ib.tag });
+      byNode.set(name, list);
+    }
+    const flat = local.map((ib) => ({ value: ib.id, label: ib.tag }));
+    if (byNode.size === 0) return flat;
+    return [
+      { label: t('clients.thisServer'), title: t('clients.thisServer'), options: flat },
+      ...[...byNode].map(([name, options]) => ({ label: name, title: name, options })),
+    ];
+  }, [inbounds, t]);
 
   // Mint a fresh keypair + pre-shared key for one WireGuard peer. The address
   // inside the tunnel is kept — it is what xray identifies the peer by and what
@@ -268,7 +295,7 @@ export function ClientFormModal({
               // Stops the modal from stretching when a user picks
               // a lot of inbounds (or just a couple with long tags).
               maxTagCount="responsive"
-              options={inbounds.map((ib) => ({ value: ib.id, label: ib.tag }))}
+              options={inboundOptions}
             />
           </Form.Item>
           <Form.Item

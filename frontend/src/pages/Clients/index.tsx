@@ -23,6 +23,7 @@ import { useNav } from '@/stores/nav';
 import { useClientsFilter } from '@/stores/clientsFilter';
 import type { Client, Inbound } from '@/api/types';
 import { type TrafficSnapshotMap, type StatusFilter, groupClients } from './groups';
+import { type NodeSharesMap, mergeNodeTraffic } from './nodeTraffic';
 import { type ShareState, useClientActions } from './useClientActions';
 import { ClientsTable } from './ClientsTable';
 import { ClientFormModal } from './ClientFormModal';
@@ -62,7 +63,20 @@ export function Clients() {
     queryFn: async () => (await apiClient.get<Inbound[]>('/inbounds')).data,
     refetchInterval: isActive ? 5_000 : false,
   });
-  const { data: inbounds = [] } = inboundsQ;
+  const { data: localInbounds = [] } = inboundsQ;
+
+  // The nodes' inbounds, ids `node:<node>:<id>` and tags naming the node: a
+  // client can be put on them from here like on this panel's own, and a node's
+  // client rows (in `/clients` too) resolve their inbound through this list.
+  const nodeInboundsQ = useQuery<Inbound[]>({
+    queryKey: ['nodes-inbounds'],
+    queryFn: async () => (await apiClient.get<Inbound[]>('/nodes/inbounds')).data,
+    refetchInterval: isActive ? 15_000 : false,
+  });
+  const inbounds = useMemo(
+    () => [...localInbounds, ...(nodeInboundsQ.data ?? [])],
+    [localInbounds, nodeInboundsQ.data],
+  );
 
   const inboundById = useMemo(() => {
     const m = new Map<string, Inbound>();
@@ -124,14 +138,28 @@ export function Clients() {
     queryFn: async () => (await apiClient.get<TrafficSnapshotMap>('/clients/stats')).data,
     refetchInterval: isActive ? 5_000 : false,
   });
-  const { data: stats = {} } = statsQ;
+  const { data: localStats = {} } = statsQ;
+
+  // The same email on the nodes: their totals, rates and online state add to
+  // this server's. The backend reads the nodes every 15 s, so polling faster
+  // would only re-fetch the same rows. Empty without nodes.
+  const nodeTrafficQ = useQuery<NodeSharesMap>({
+    queryKey: ['nodes-traffic'],
+    queryFn: async () => (await apiClient.get<NodeSharesMap>('/nodes/traffic')).data,
+    refetchInterval: isActive ? 15_000 : false,
+  });
+  const nodeShares = nodeTrafficQ.data;
+  const stats = useMemo(
+    () => (nodeShares ? mergeNodeTraffic(localStats, nodeShares) : localStats),
+    [localStats, nodeShares],
+  );
 
   // The table needs both the rows and the inbounds they belong to, so both gate
   // the page. The unfiltered list (edit form) and the stats poll only decorate
   // it — and a dead stats poll is the worst thing to hide behind silence, since
   // the Online column then paints every client grey, which reads as an outage
   // that isn't happening.
-  const page = useLoadState([clientsQ, inboundsQ], [allClientsQ, statsQ]);
+  const page = useLoadState([clientsQ, inboundsQ], [allClientsQ, statsQ, nodeTrafficQ, nodeInboundsQ]);
 
   const clientGroups = useMemo(
     () => groupClients(clients, emailFilter, enabledFilter, stats),
@@ -239,6 +267,8 @@ export function Clients() {
         groups={clientGroups}
         clientsCount={clients.length}
         stats={stats}
+        localStats={localStats}
+        nodeShares={nodeShares}
         inboundById={inboundById}
         onPickInbound={setInboundIdFilter}
         onEdit={openEdit}

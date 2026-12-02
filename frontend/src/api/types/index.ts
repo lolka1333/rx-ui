@@ -84,3 +84,16 @@ export type {
 } from './settings';
 
 export type { BackupCounts, BackupInspect, BackupSummary, RestoreResult } from './backup';
+
+export type {
+  IssuedNodeKey,
+  NodeCreate,
+  NodeInfo,
+  NodeClientShare,
+  NodeKeyStatus,
+  NodeState,
+  NodeStatus,
+  NodeTrafficSummary,
+  NodeUpdate,
+  NodeView,
+} from './node';

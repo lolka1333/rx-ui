@@ -70,6 +70,8 @@ pub struct AppState {
     /// interface the moment an operator changed the port — with nothing in
     /// the UI to say so.
     pub bind_host: Arc<str>,
+    /// Every node's inbounds and clients as last read (see `api::nodes::remote`).
+    pub node_directory: api::nodes::remote::NodeDirectory,
     /// `oneshot::Sender` that signals the current listener task to
     /// gracefully shut down. Replaced (and the old handle dropped /
     /// scheduled for shutdown) when a new listener takes over.
@@ -218,6 +220,8 @@ async fn main() -> anyhow::Result<()> {
         _ => env_port,
     };
 
+    // The nodes as last saved: a node down at boot still has its clients known.
+    let node_directory = api::nodes::remote::NodeDirectory::load(&db).await;
     let state = AppState {
         db,
         jwt: JwtKeys::from_secret(&jwt_secret).context("JWT secret")?,
@@ -230,6 +234,7 @@ async fn main() -> anyhow::Result<()> {
         base_path: Arc::new(RwLock::new(base_path.clone())),
         current_port: Arc::new(AtomicU16::new(port)),
         bind_host: Arc::from(host.as_str()),
+        node_directory,
         listener_shutdown: Arc::new(RwLock::new(None)),
         current_sub_port: Arc::new(AtomicU16::new(0)),
         live_ipv4_outbound: Arc::new(AtomicBool::new(false)),
@@ -371,6 +376,10 @@ fn spawn_background_tasks(state: &AppState) {
         state.db.clone(),
         state.inbound_live.clone(),
     );
+
+    // Every node's per-client traffic, inbounds and clients, read on one beat;
+    // then the shared quota. Nothing to read and nothing to do with no nodes.
+    api::nodes::traffic::spawn_poller(state.clone());
 
     // Nightly geofile refresh; idle unless the operator picked a source AND
     // enabled auto-update, both re-read on every tick.

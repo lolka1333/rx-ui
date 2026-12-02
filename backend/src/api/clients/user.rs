@@ -307,8 +307,14 @@ pub async fn commit_user(db: &DbPool, w: &UserWrite) -> AppResult<Committed> {
     }
 
     let token = crate::api::subscription::token_for_email_on(&mut tx, from).await?;
+    // The user's whole usage: this server's plus what the managed nodes report
+    // for it (and what it used here before it last moved onto them) — a limit
+    // raised past this server's share alone must not bring back a user the
+    // nodes have used it up on.
     let used: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(uplink_total + downlink_total), 0) FROM clients WHERE email = ?",
+        "SELECT COALESCE((SELECT MAX(uplink_total + downlink_total) FROM clients WHERE email = ?1), 0) \
+              + COALESCE((SELECT SUM(uplink_total + downlink_total) FROM node_client_traffic WHERE email = ?1), 0) \
+              + COALESCE((SELECT uplink_total + downlink_total FROM departed_traffic WHERE email = ?1), 0)",
     )
     .bind(from)
     .fetch_one(&mut *tx)
@@ -434,6 +440,7 @@ pub async fn sync_row(
 }
 
 /// What [`apply_user`] reports back.
+#[derive(Default)]
 pub struct Applied {
     pub created: Vec<Client>,
     pub updated: Vec<Client>,

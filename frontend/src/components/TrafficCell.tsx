@@ -11,6 +11,7 @@
 //! at animation frame rate.
 
 import { Progress, Typography } from 'antd';
+import type { ReactNode } from 'react';
 import { fmtBytes } from '@/lib/format';
 
 const TRAFFIC_LIVE = '#60a5fa';
@@ -35,16 +36,23 @@ export function TrafficCell({
   live,
   used,
   limit,
+  extra,
 }: {
   up: string;
   down: string;
   live: boolean;
   used?: number;
   limit?: number | null;
+  /** A mark after the totals (e.g. "summed over nodes"). On the text line, so
+   *  the bar below keeps the full width and lines up with the other rows. */
+  extra?: ReactNode;
 }) {
   return (
     <div className={live ? 'app-traffic-cell-live' : undefined}>
-      <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>↑ {up}  ↓ {down}</span>
+      <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+        ↑ {up}  ↓ {down}
+        {extra}
+      </span>
       <TrafficQuotaBar used={used ?? 0} limit={limit ?? null} live={live} />
     </div>
   );

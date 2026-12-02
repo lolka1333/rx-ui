@@ -157,7 +157,7 @@ export function Sidebar({
       { key: 'outbounds', icon: <ExportOutlined />, label: t('sidebar.outbounds') },
       { key: 'rules', icon: <BranchesOutlined />, label: t('sidebar.rules') },
       { key: 'clients', icon: <TeamOutlined />, label: t('sidebar.clients') },
-      { key: 'nodes', icon: <ClusterOutlined />, label: t('sidebar.nodes'), disabled: true },
+      { key: 'nodes', icon: <ClusterOutlined />, label: t('sidebar.nodes') },
       // The two settings destinations sit under one accordion rather than as
       // two more entries in the navigation list: they are not places to work,
       // they are what you configure, and side by side at the same level they

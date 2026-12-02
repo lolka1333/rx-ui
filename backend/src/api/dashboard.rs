@@ -22,6 +22,7 @@ async fn overview(
     .await?;
 
     Ok(Json(DashboardOverview {
+        panel_version: env!("CARGO_PKG_VERSION").to_owned(),
         system,
         xray,
         inbounds_total: u32::try_from(inb.total).unwrap_or(0),
