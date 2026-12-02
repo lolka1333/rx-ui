@@ -434,12 +434,14 @@ pub async fn probe(base: &str, api_key: &str, insecure_tls: bool) -> NodeStatus 
         Err(e) => return down(NodeState::Error, format!("http client: {e}")),
     };
     let started = Instant::now();
-    let resp = match client
-        .get(format!("{base}/api/dashboard/overview"))
-        .bearer_auth(api_key)
-        .send()
-        .await
-    {
+    let (handshake, sent) = tokio::join!(
+        handshake_ms(base),
+        client
+            .get(format!("{base}/api/dashboard/overview"))
+            .bearer_auth(api_key)
+            .send()
+    );
+    let resp = match sent {
         Ok(r) => r,
         Err(e) => {
             let why = if e.is_timeout() {
@@ -452,7 +454,8 @@ pub async fn probe(base: &str, api_key: &str, insecure_tls: bool) -> NodeStatus 
             return down(NodeState::Offline, why);
         }
     };
-    let latency_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+    let latency_ms = handshake
+        .unwrap_or_else(|| u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX));
     let code = resp.status();
     if code == reqwest::StatusCode::UNAUTHORIZED {
         return down(NodeState::Unauthorized, "the node refused the key".into());
@@ -476,6 +479,35 @@ pub async fn probe(base: &str, api_key: &str, insecure_tls: bool) -> NodeStatus 
             info: Some(info),
         },
     )
+}
+
+/// The round trip to the node's address, as `ping` shows it: how long a TCP
+/// handshake there takes, which the node's kernel answers by itself. Timing
+/// the dashboard request instead counted a fresh connection's handshake, the
+/// request itself and the node building its answer — twice the ping and more
+/// (80 ms on a 36 ms route). `None` when the address does not resolve or does
+/// not take a direct connection (a node reached through a proxy): the caller
+/// falls back to timing the request.
+async fn handshake_ms(base: &str) -> Option<u32> {
+    let url = reqwest::Url::parse(base).ok()?;
+    let port = url.port_or_known_default()?;
+    // An IPv6 host comes bracketed; an IP is taken as it is, a name resolved —
+    // before the clock starts: a slow DNS answer is not the route.
+    let host = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let addr = tokio::time::timeout(PROBE_TIMEOUT, tokio::net::lookup_host((host, port)))
+        .await
+        .ok()?
+        .ok()?
+        .next()?;
+    let started = Instant::now();
+    tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(addr))
+        .await
+        .ok()?
+        .ok()?;
+    u32::try_from(started.elapsed().as_millis()).ok()
 }
 
 /// The client every request to a node goes through: bounded, and lenient about
@@ -553,6 +585,20 @@ fn info_from(v: &Value) -> Option<NodeInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_ping_is_one_handshake_and_a_closed_port_has_none() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // No HTTP is spoken: the listener never accepts, the kernel answers.
+        let ms = handshake_ms(&format!("http://127.0.0.1:{port}/prefix")).await;
+        assert!(ms.is_some_and(|ms| ms < 1000), "{ms:?}");
+        drop(listener);
+        assert_eq!(
+            handshake_ms(&format!("http://127.0.0.1:{port}")).await,
+            None
+        );
+    }
 
     #[test]
     fn node_addresses_are_normalised() {
