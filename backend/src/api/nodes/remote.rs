@@ -4,8 +4,9 @@
 //! step: it reads each node's inbounds and clients on the poller's beat (into
 //! [`NodeDirectory`]) and shows them beside its own, and every action on one of
 //! them is sent to the node, through the node's own API, to do there. A client
-//! changed on the node directly simply shows changed on the next read; there
-//! is nothing to reconcile.
+//! changed on the node directly simply shows changed on the next read — save
+//! its limit and expiry, which are the user's on every server: a change to
+//! those there is taken here and on the user's other nodes (`terms`).
 //!
 //! A node's rows travel under a composite id, `node:<node id>:<id there>`, and
 //! so do its inbounds. With that, the Clients page needs no second code path:
@@ -19,6 +20,7 @@
 //! routing, xray) is reached through [`passthrough`]: the node's own API as it
 //! is, for screens here that set something up on both servers at once.
 
+use super::terms::Terms;
 use crate::{
     AppState,
     auth::AuthUser,
@@ -81,6 +83,8 @@ const RESET_MEMORY: Duration = Duration::from_secs(600);
 pub struct NodeDirectory {
     inner: Arc<RwLock<Entries>>,
     resets: Arc<Mutex<HashMap<(String, String), Instant>>>,
+    /// The limit and expiry settled on per user with no rows here (`terms`).
+    settled: Arc<tokio::sync::Mutex<HashMap<String, Terms>>>,
 }
 
 #[derive(Default)]
@@ -115,7 +119,14 @@ impl NodeDirectory {
                 removed: HashSet::new(),
             })),
             resets: Arc::default(),
+            settled: Arc::default(),
         }
+    }
+
+    /// The limits and expiries settled on for users only on nodes, locked:
+    /// `terms` takes one node's change at a time.
+    pub async fn settled(&self) -> tokio::sync::MutexGuard<'_, HashMap<String, Terms>> {
+        self.settled.lock().await
     }
 
     /// Every node's contents, read in place. Hold it across no `.await`: a
@@ -199,7 +210,8 @@ pub async fn access(state: &AppState, node_id: &str) -> AppResult<NodeAccess> {
 }
 
 /// Read a node's inbounds and clients into the directory, and save them when
-/// they changed.
+/// they changed. Every read goes through here, so a limit or expiry changed on
+/// the node is seen by whichever read comes first, and taken (`terms`).
 pub async fn refresh(state: &AppState, node: &NodeAccess) -> anyhow::Result<()> {
     let (inbounds, clients) = tokio::join!(
         super::get_json::<Value>(&node.url, &node.api_key, node.insecure(), "/api/inbounds"),
@@ -210,13 +222,29 @@ pub async fn refresh(state: &AppState, node: &NodeAccess) -> anyhow::Result<()> 
         inbounds: own(list_of(inbounds?)),
         clients: own(list_of(clients?)),
     };
+    let edits = state
+        .node_directory
+        .read()
+        .await
+        .get(&node.id)
+        .map_or_else(Vec::new, |before| {
+            super::terms::edits(&before.clients, &contents.clients)
+        });
     let json = serde_json::to_string(&contents)?;
-    if state.node_directory.put(&node.id, contents).await == Some(true) {
-        sqlx::query("UPDATE nodes SET contents = ? WHERE id = ?")
-            .bind(json)
-            .bind(&node.id)
-            .execute(&state.db)
-            .await?;
+    match state.node_directory.put(&node.id, contents).await {
+        // Removed meanwhile.
+        None => return Ok(()),
+        Some(true) => {
+            sqlx::query("UPDATE nodes SET contents = ? WHERE id = ?")
+                .bind(json)
+                .bind(&node.id)
+                .execute(&state.db)
+                .await?;
+        }
+        Some(false) => {}
+    }
+    if !edits.is_empty() {
+        super::terms::adopt(state, node, edits).await;
     }
     Ok(())
 }

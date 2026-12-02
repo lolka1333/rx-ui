@@ -20,6 +20,7 @@ pub mod key;
 pub mod quota;
 pub mod remote;
 pub mod subscription;
+pub mod terms;
 pub mod traffic;
 
 use crate::{

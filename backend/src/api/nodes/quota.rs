@@ -19,8 +19,8 @@
 //!   this panel's rows, and nothing else would write the user again.
 //!
 //! Whose limit: this panel's, when the user has rows here — it is the one the
-//! form wrote and pushed everywhere. A user only on nodes is held to its rows'
-//! own limit there.
+//! form wrote and pushed everywhere, or took from a node it was changed on
+//! (`terms`). A user only on nodes is held to its rows' own limit there.
 
 use super::remote::{NodeAccess, NodeContents, refresh};
 use crate::{AppState, db::DbPool};
