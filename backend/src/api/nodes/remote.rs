@@ -85,6 +85,8 @@ pub struct NodeDirectory {
     resets: Arc<Mutex<HashMap<(String, String), Instant>>>,
     /// The limit and expiry settled on per user with no rows here (`terms`).
     settled: Arc<tokio::sync::Mutex<HashMap<String, Terms>>>,
+    /// Nodes whose last read failed (`subscription` does not wait on them).
+    down: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Default)]
@@ -120,6 +122,21 @@ impl NodeDirectory {
             })),
             resets: Arc::default(),
             settled: Arc::default(),
+            down: Arc::default(),
+        }
+    }
+
+    /// Whether the node's last read failed; `false` before the first.
+    pub fn is_down(&self, node_id: &str) -> bool {
+        self.down.lock().contains(node_id)
+    }
+
+    fn mark_read(&self, node_id: &str, ok: bool) {
+        let mut down = self.down.lock();
+        if ok {
+            down.remove(node_id);
+        } else {
+            down.insert(node_id.to_owned());
         }
     }
 
@@ -217,10 +234,13 @@ pub async fn refresh(state: &AppState, node: &NodeAccess) -> anyhow::Result<()> 
         super::get_json::<Value>(&node.url, &node.api_key, node.insecure(), "/api/inbounds"),
         super::get_json::<Value>(&node.url, &node.api_key, node.insecure(), "/api/clients"),
     );
+    let read = inbounds.and_then(|i| Ok((i, clients?)));
+    state.node_directory.mark_read(&node.id, read.is_ok());
+    let (inbounds, clients) = read?;
     let contents = NodeContents {
         name: node.name.clone(),
-        inbounds: own(list_of(inbounds?)),
-        clients: own(list_of(clients?)),
+        inbounds: own(list_of(inbounds)),
+        clients: own(list_of(clients)),
     };
     let edits = state
         .node_directory

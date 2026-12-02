@@ -6,11 +6,13 @@
 //! API and puts them after the local ones, each named `<node> · <inbound>` so the
 //! client app tells the servers apart.
 //!
-//! Client apps refetch subscriptions on a timer, often all at once, so a node's
-//! links are kept (`node_sub_links`) and reused for a few minutes rather than
-//! asked for on every fetch. A node that does not answer keeps its last links
-//! in the bundle — across restarts too: a server that is briefly unreachable
-//! must not vanish from the user's app until the next refresh brings it back.
+//! A node's links are asked for on every fetch: they follow what is set on the
+//! node — its address for links, its inbounds — and a node changed there must
+//! not go on handing out the old address. The last links read are kept
+//! (`node_sub_links`) for a node that does not answer, across restarts too: a
+//! server that is briefly unreachable must not vanish from the user's app until
+//! the next refresh brings it back. A node the poller last found down is not
+//! asked at all, or every fetch would wait out its timeout.
 //!
 //! A user only on nodes has no token here of its own. This panel accepts the
 //! nodes' tokens for it, and keeps the token it issued when the user was moved
@@ -22,9 +24,6 @@ use super::remote::{NodeAccess, NodeContents};
 use crate::{AppState, db::DbPool};
 use serde::Deserialize;
 use serde_json::Value;
-
-/// How long a node's links for a user are reused without asking again.
-const FRESH_MINUTES: i64 = 5;
 
 #[derive(Deserialize)]
 struct ShareLink {
@@ -162,17 +161,16 @@ pub async fn links_for(state: &AppState, email: &str) -> Vec<String> {
         nodes
             .iter()
             .zip(rows)
-            .map(|(node, row_ids)| node_links(&state.db, node, row_ids, email)),
+            .map(|(node, row_ids)| node_links(state, node, row_ids, email)),
     )
     .await;
     reads.into_iter().flatten().collect()
 }
 
-/// One node's links for the user's rows there: the saved ones while fresh and
-/// built from the same rows, else asked for; a failed ask falls back to the
-/// saved ones, however old.
+/// One node's links for the user's rows there, as the node builds them now;
+/// the last ones read when it does not answer or is down.
 async fn node_links(
-    db: &DbPool,
+    state: &AppState,
     node: &NodeAccess,
     row_ids: Vec<String>,
     email: &str,
@@ -180,27 +178,22 @@ async fn node_links(
     if row_ids.is_empty() {
         return Vec::new();
     }
-    // The links follow the node's row order; the key does not.
-    let mut rows_key = row_ids.clone();
-    rows_key.sort_unstable();
-    let rows_key = rows_key.join(",");
-    let saved: Option<(String, i64)> = sqlx::query_as(
-        "SELECT links, fetched_at >= datetime('now', ?) AND row_ids = ? FROM node_sub_links \
-         WHERE node_id = ? AND email = ?",
-    )
-    .bind(format!("-{FRESH_MINUTES} minutes"))
-    .bind(&rows_key)
-    .bind(&node.id)
-    .bind(email)
-    .fetch_optional(db)
-    .await
-    .ok()
-    .flatten();
-    let saved_links = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
-    if let Some((json, current)) = &saved
-        && *current != 0
-    {
-        return saved_links(json);
+    let db = &state.db;
+    let saved: Option<String> =
+        sqlx::query_scalar("SELECT links FROM node_sub_links WHERE node_id = ? AND email = ?")
+            .bind(&node.id)
+            .bind(email)
+            .fetch_optional(db)
+            .await
+            .ok()
+            .flatten();
+    let saved_links = || {
+        saved.as_deref().map_or_else(Vec::new, |json| {
+            serde_json::from_str::<Vec<String>>(json).unwrap_or_default()
+        })
+    };
+    if state.node_directory.is_down(&node.id) {
+        return saved_links();
     }
     let paths: Vec<String> = row_ids
         .iter()
@@ -212,25 +205,28 @@ async fn node_links(
     .await;
     if let Some(e) = asked.iter().find_map(|r| r.as_ref().err()) {
         tracing::debug!("subscription: node {} links not read: {e:#}", node.url);
-        return saved.map_or_else(Vec::new, |(json, _)| saved_links(&json));
+        return saved_links();
     }
     let links: Vec<String> = asked
         .into_iter()
         .flatten()
         .map(|s| named(&s.link, &node.name))
         .collect();
-    let stored = sqlx::query(
-        "INSERT OR REPLACE INTO node_sub_links (node_id, email, links, row_ids, fetched_at) \
-         VALUES (?, ?, ?, ?, datetime('now'))",
-    )
-    .bind(&node.id)
-    .bind(email)
-    .bind(serde_json::to_string(&links).unwrap_or_default())
-    .bind(&rows_key)
-    .execute(db)
-    .await;
-    if let Err(e) = stored {
-        tracing::warn!("subscription: node {} links not saved: {e}", node.url);
+    let json = serde_json::to_string(&links).unwrap_or_default();
+    // Written only when they changed: an unchanged bundle is the usual fetch.
+    if saved.as_deref() != Some(json.as_str()) {
+        let stored = sqlx::query(
+            "INSERT OR REPLACE INTO node_sub_links (node_id, email, links, fetched_at) \
+             VALUES (?, ?, ?, datetime('now'))",
+        )
+        .bind(&node.id)
+        .bind(email)
+        .bind(&json)
+        .execute(db)
+        .await;
+        if let Err(e) = stored {
+            tracing::warn!("subscription: node {} links not saved: {e}", node.url);
+        }
     }
     links
 }
