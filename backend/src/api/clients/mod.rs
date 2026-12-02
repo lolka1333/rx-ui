@@ -1038,11 +1038,10 @@ async fn delete_row(state: &AppState, inbound_id: &str, id: &str) -> AppResult<(
 // Helpers
 // =============================================================================
 
-/// Assemble the vless:// share-link for one client.
-///
-/// Host source: the system monitor's auto-detected `ipv4` (the outbound
-/// address). If neither v4 nor v6 is available the endpoint returns an
-/// error — without a host the link can't be useful.
+/// Assemble the share-link for one client. The host is the one the
+/// subscription uses (`subscription::link_host`): the operator's override,
+/// else the detected address — an error when there is neither, since a link
+/// without a host can't be dialled.
 async fn share_link_endpoint(
     _user: AuthUser,
     State(state): State<AppState>,
@@ -1051,10 +1050,7 @@ async fn share_link_endpoint(
     let inbound = super::inbounds::fetch_inbound(&state, &inbound_id).await?;
     let client = row_to_client(read_row(&state, &inbound_id, &id).await?);
 
-    let snap = state.host.snapshot().await;
-    let host = snap.ipv4.or(snap.ipv6).ok_or_else(|| {
-        AppError::Internal(anyhow::anyhow!("no IPv4/IPv6 detected for share-link host"))
-    })?;
+    let host = crate::api::subscription::link_host(&state).await?;
 
     let link =
         share_link::build_share_link(&inbound, &client, &host).map_err(AppError::Internal)?;

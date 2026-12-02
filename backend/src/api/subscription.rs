@@ -290,20 +290,8 @@ async fn subscription(
     let host = if rows.is_empty() {
         // Only on nodes: no local link needs a host of this panel.
         String::new()
-    } else if subscription_cfg.host_override.is_empty() {
-        // No detected address and no override means there is no host to put in
-        // a share-link. Defaulting to `""` produced `vless://<uuid>@:443?…` for
-        // every profile in the bundle — a 200 the client app imports happily and
-        // then fails to dial, with nothing anywhere saying why. The per-client
-        // endpoint already treats this as fatal (`api::clients`), so the bundle
-        // does too.
-        best_host(&state).await.ok_or_else(|| {
-            AppError::Internal(anyhow::anyhow!(
-                "no IPv4/IPv6 detected for the subscription host: set the host override in settings"
-            ))
-        })?
     } else {
-        subscription_cfg.host_override
+        resolve_link_host(&state, subscription_cfg.host_override).await?
     };
     let mut bundle = build_bundle(&rows, &inbounds, &host);
     // The same user on the managed nodes: their links after the local ones,
@@ -694,13 +682,31 @@ fn wants_html(headers: &HeaderMap) -> bool {
         .is_some_and(|a| a.contains("text/html"))
 }
 
-/// Pick the best public host for share-links inside the subscription
-/// bundle. Order: detected IPv4 → IPv6 → empty. Matches the precedence
-/// used by the per-client `/share-link` endpoint so subscription URLs
-/// and individual QRs agree on what the user's app will dial.
-async fn best_host(state: &AppState) -> Option<String> {
+/// The address a share-link dials: the operator's "share-link host"
+/// (`sub_host_override`), else the detected IPv4, else IPv6. One rule for the
+/// subscription bundle and the per-client link, so a QR and the subscription
+/// agree — and so do the links a node hands the main panel for ITS
+/// subscription, which are per-client links: those carried the node's bare
+/// IP while its own subscription carried its domain.
+pub async fn link_host(state: &AppState) -> AppResult<String> {
+    resolve_link_host(state, load_subscription_cfg(&state.db).await.host_override).await
+}
+
+/// [`link_host`] with the override already read.
+async fn resolve_link_host(state: &AppState, host_override: String) -> AppResult<String> {
+    if !host_override.is_empty() {
+        return Ok(host_override);
+    }
     let snap = state.host.snapshot().await;
-    snap.ipv4.or(snap.ipv6)
+    // No detected address and no override means there is no host to put in a
+    // link. Defaulting to `""` produced `vless://<uuid>@:443?…` — imported
+    // happily by the client app, then failing to dial with nothing anywhere
+    // saying why.
+    snap.ipv4.or(snap.ipv6).ok_or_else(|| {
+        AppError::Internal(anyhow::anyhow!(
+            "no IPv4/IPv6 detected for the share-link host: set the share-link host in settings"
+        ))
+    })
 }
 
 #[cfg(test)]
