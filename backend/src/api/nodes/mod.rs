@@ -5,7 +5,8 @@
 //! panels, at what address, with which key, and whether each answers right
 //! now. Built on it:
 //! * `traffic` — every node's per-client traffic, added to the local figures;
-//! * `remote` — the nodes' inbounds and clients, shown and managed from here;
+//! * `remote` — the nodes' inbounds and clients, shown and managed from here,
+//!   and a node's own API passed through for what spans both servers;
 //! * `quota` — one traffic limit per user across every server;
 //! * `subscription` — one subscription with every server's links.
 //!
@@ -30,7 +31,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::{get, patch},
+    routing::{any, get, patch},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -42,6 +43,10 @@ use std::{
 /// Long enough for a distant server on a bad route, short enough that a list
 /// with a dead node still renders promptly.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// For an action the operator started and waits on: a write that touches many
+/// rows, an xray restart on the node. Connecting is still bounded by
+/// [`PROBE_TIMEOUT`], so a dead node fails as fast as on a list.
+const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
 const NAME_MAX: usize = 64;
 
 pub fn routes() -> Router<AppState> {
@@ -50,6 +55,7 @@ pub fn routes() -> Router<AppState> {
         .route("/traffic", get(traffic::by_email))
         .route("/inbounds", get(remote::inbounds))
         .route("/{id}", patch(update).delete(remove))
+        .route("/{id}/api/{*path}", any(remote::passthrough))
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -476,6 +482,16 @@ pub async fn probe(base: &str, api_key: &str, insecure_tls: bool) -> NodeStatus 
 fn http_client(insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(PROBE_TIMEOUT)
+        .danger_accept_invalid_certs(insecure_tls)
+        .build()
+}
+
+/// The client for a call the operator made through this panel (see
+/// [`ACTION_TIMEOUT`]).
+fn action_client(insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(PROBE_TIMEOUT)
+        .timeout(ACTION_TIMEOUT)
         .danger_accept_invalid_certs(insecure_tls)
         .build()
 }

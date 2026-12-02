@@ -14,6 +14,10 @@
 //! The one write that spans servers — the form's `bulk-assign`, which names a
 //! user's whole attachment set — is split by the clients handler, local ids
 //! there and the node ids through [`assign`].
+//!
+//! What is the node's as a whole rather than one client's (its outbounds,
+//! routing, xray) is reached through [`passthrough`]: the node's own API as it
+//! is, for screens here that set something up on both servers at once.
 
 use crate::{
     AppState,
@@ -25,7 +29,7 @@ use crate::{
 use axum::{
     Json,
     body::Body,
-    extract::{FromRequestParts, Request, State},
+    extract::{FromRequestParts, Path, Request, State},
     http::{Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -392,28 +396,14 @@ async fn forward_to_node(
     let body = axum::body::to_bytes(body, FORWARD_BODY_MAX)
         .await
         .map_err(|e| AppError::BadRequest(format!("request body: {e}")))?;
-    let query = parts
-        .uri
-        .query()
-        .map_or_else(String::new, |q| format!("?{q}"));
-    let url = format!("{}/api/clients/{rid}{suffix}{query}", node.url);
-    let mut request = super::http_client(node.insecure())
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("http client: {e}")))?
-        .request(parts.method.clone(), &url)
-        .bearer_auth(&node.api_key);
-    if !body.is_empty() {
-        request = request
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(body);
-    }
-    let resp = request.send().await.map_err(|e| unreachable(&node, &e))?;
-    let status = resp.status();
-    let bytes = resp.bytes().await.map_err(|e| unreachable(&node, &e))?;
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        // Never pass a node's 401 through: to the browser it means "your
-        // session is gone" and would log the operator out of THIS panel.
-        return Err(key_refused(&node));
-    }
+    let (status, bytes) = relay(
+        &node,
+        parts.method.clone(),
+        &format!("/clients/{rid}{suffix}"),
+        parts.uri.query(),
+        body,
+    )
+    .await?;
     if parts.method != Method::GET && status.is_success() {
         match email {
             Some(email) if suffix == "/reset-traffic" => after_reset(state, &node, &email).await,
@@ -439,12 +429,79 @@ async fn forward_to_node(
         }
         Err(_) => bytes.to_vec(),
     };
+    respond(status, out)
+}
+
+/// `/api/nodes/{id}/api/{*path}`: the node's own API, called with its key —
+/// what the node answers comes back as it is, ids and all. For screens here
+/// that set something up on a node as a whole (a reverse pair: a client and a
+/// rule on one side, an outbound on the other, xray restarted on both).
+pub async fn passthrough(
+    _user: AuthUser,
+    State(state): State<AppState>,
+    Path((node_id, _)): Path<(String, String)>,
+    req: Request,
+) -> AppResult<Response> {
+    let node = access(&state, &node_id).await?;
+    let (parts, body) = req.into_parts();
+    // The raw path, not the decoded capture: passed on exactly as it came.
+    let path = parts
+        .uri
+        .path()
+        .strip_prefix(&format!("/{node_id}/api"))
+        .unwrap_or_default()
+        .to_owned();
+    let body = axum::body::to_bytes(body, FORWARD_BODY_MAX)
+        .await
+        .map_err(|e| AppError::BadRequest(format!("request body: {e}")))?;
+    let writes = parts.method != Method::GET;
+    let (status, bytes) = relay(&node, parts.method, &path, parts.uri.query(), body).await?;
+    if writes && status.is_success() {
+        // A client made there shows on the Clients page now, not a beat later.
+        if let Err(e) = refresh(&state, &node).await {
+            tracing::debug!("node {}: re-read after a change failed: {e:#}", node.url);
+        }
+    }
+    respond(status, bytes.to_vec())
+}
+
+/// One call passed on to a node's API (`path` is under its `/api`), with the
+/// node's key; its status and body back. A refused key is an error here, never
+/// a 401 to the browser: that means "your session is gone" and would log the
+/// operator out of THIS panel.
+async fn relay(
+    node: &NodeAccess,
+    method: Method,
+    path: &str,
+    query: Option<&str>,
+    body: axum::body::Bytes,
+) -> AppResult<(StatusCode, axum::body::Bytes)> {
+    let query = query.map_or_else(String::new, |q| format!("?{q}"));
+    let mut request = super::action_client(node.insecure())
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("http client: {e}")))?
+        .request(method, format!("{}/api{path}{query}", node.url))
+        .bearer_auth(&node.api_key);
+    if !body.is_empty() {
+        request = request
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body);
+    }
+    let resp = request.send().await.map_err(|e| unreachable(node, &e))?;
+    let status = resp.status();
+    let bytes = resp.bytes().await.map_err(|e| unreachable(node, &e))?;
+    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        return Err(key_refused(node));
+    }
+    Ok((status, bytes))
+}
+
+fn respond(status: StatusCode, body: Vec<u8>) -> AppResult<Response> {
     let mut response = Response::builder().status(status);
-    if !out.is_empty() {
+    if !body.is_empty() {
         response = response.header(header::CONTENT_TYPE, "application/json");
     }
     response
-        .body(Body::from(out))
+        .body(Body::from(body))
         .map_err(|e| AppError::Internal(anyhow::anyhow!("response: {e}")))
 }
 

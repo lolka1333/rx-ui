@@ -11,6 +11,12 @@
 //! create it. Both ends finish with an optional "Apply (restart xray)" — reverse
 //! is core config, so it only comes up on restart.
 //!
+//! PAIR (this panel ↔ a managed node): both ends from here. The portal steps run
+//! on one side, the invite goes straight into the bridge on the other, and the
+//! last step restarts xray on both — no link to carry, no login on the node.
+//! The node's side is its own API, passed through this panel
+//! (`/api/nodes/{id}/api/…`).
+//!
 //! Mounted only while open (Outbounds renders it conditionally), so every run
 //! starts from fresh state — no reset plumbing.
 
@@ -27,6 +33,7 @@ import type {
   Client,
   CustomOutbound,
   Inbound,
+  NodeView,
   PanelSettings,
   RoutingRule,
   ShareLinkResponse,
@@ -37,8 +44,17 @@ import type { RoutingApplyResult } from '@/lib/routingReport';
 import { LinkParseError, parseOutboundLink } from './parseLink';
 import { OUTBOUND_DEFAULTS, formToOutbound, type OutboundFormValues } from './form';
 
-type Role = 'portal' | 'bridge';
+type Role = 'portal' | 'bridge' | 'pair';
 type TunnelMode = 'all' | 'domain' | 'none';
+/** In a pair: which end the portal is on — this panel or the node. */
+type PortalOn = 'here' | 'node';
+
+/** This panel gives a call it passes to a node up to 30 s (an xray restart
+ *  there takes a while); wait a little longer, so its answer always arrives —
+ *  a call given up on here could still land there. */
+const NODE_CALL_TIMEOUT = 40_000;
+/** Request options for a call to the panel at `base` ('' = this one). */
+const callOpts = (base: string) => (base ? { timeout: NODE_CALL_TIMEOUT } : undefined);
 
 export function ReverseWizard({
   open,
@@ -69,20 +85,61 @@ export function ReverseWizard({
   // Resume markers so a retry after a partial failure doesn't re-create the
   // client (unique inbound_id+email → 409, orphan) or double-add the rule.
   const createdIdRef = useRef<string | null>(null);
-  const ruleDoneRef = useRef(false);
+  const ruleIdRef = useRef<string | null>(null);
 
   // --- bridge state ---
   const [linkText, setLinkText] = useState('');
   const [parsed, setParsed] = useState<Partial<OutboundFormValues> | null>(null);
   const [localTag, setLocalTag] = useState('');
 
+  // --- pair state (this panel ↔ a node) ---
+  const [nodeId, setNodeId] = useState<string | undefined>();
+  const [portalOn, setPortalOn] = useState<PortalOn>('here');
+  const [pairAddr, setPairAddr] = useState('');
+  const inviteRef = useRef<string | null>(null);
+  const bridgeDoneRef = useRef(false);
+
+  // Where each end's calls go: this panel's API (''), or the node's, passed
+  // through this one.
+  const nodeBase = `/nodes/${nodeId}/api`;
+  const portalBase = role === 'pair' && portalOn === 'node' ? nodeBase : '';
+  const bridgeBase = role === 'pair' && portalOn === 'here' ? nodeBase : '';
+
   const inboundsQ = useQuery<Inbound[]>({
     queryKey: ['inbounds'],
     queryFn: async () => (await apiClient.get<Inbound[]>('/inbounds')).data,
   });
-  const { data: inbounds = [] } = inboundsQ;
-  const state = useLoadState([inboundsQ]);
-  const vlessInbounds = inbounds.filter((i) => i.protocol.kind === 'vless');
+  const nodeInboundsQ = useQuery<Inbound[]>({
+    queryKey: ['node-api', nodeId, 'inbounds'],
+    queryFn: async () =>
+      (await apiClient.get<Inbound[]>(`${nodeBase}/inbounds`, callOpts(nodeBase))).data,
+    enabled: portalBase !== '',
+  });
+  // Same key as the Nodes page; a pair is offered only when there is a node.
+  const nodesQ = useQuery<NodeView[]>({
+    queryKey: ['nodes'],
+    queryFn: async () => (await apiClient.get<NodeView[]>('/nodes', { timeout: 20_000 })).data,
+  });
+  const nodes = nodesQ.data ?? [];
+  const nodeName = nodes.find((n) => n.id === nodeId)?.name ?? '';
+  // The portal's inbound is picked on the portal's side.
+  const portalInboundsQ = portalBase ? nodeInboundsQ : inboundsQ;
+  const state = useLoadState([portalInboundsQ]);
+  const vlessInbounds = (portalInboundsQ.data ?? []).filter((i) => i.protocol.kind === 'vless');
+
+  // Progress markers belong to one target: a different role, node or side
+  // starts clean.
+  const resetProgress = () => {
+    createdIdRef.current = null;
+    ruleIdRef.current = null;
+    inviteRef.current = null;
+    bridgeDoneRef.current = false;
+    setInboundId(undefined);
+  };
+  const pickRole = (val: Role) => {
+    if (val !== role) resetProgress();
+    setRole(val);
+  };
 
   // Measure the current step's body so the modal animates its height between
   // steps instead of snapping when a short step gives way to the tall portal
@@ -104,16 +161,20 @@ export function ReverseWizard({
     observerRef.current = ro;
   }, []);
 
-  const createPortal = useMutation({
-    mutationFn: async () => {
-      const tag = reverseTag.trim();
-      // 1) reverse client (portal endpoint). Created once — a retry after a
-      //    later-step failure reuses the id instead of re-POSTing, which would
-      //    409 on the unique (inbound_id, email) index and strand an orphan.
-      let clientId = createdIdRef.current;
-      if (!clientId) {
-        clientId = (
-          await apiClient.post<Client>(`/inbounds/${inboundId}/clients`, {
+  /** The portal on the panel at `base` ('' = this one): the reverse client, the
+   *  routing rule, then the invite. Each step is done once — a retry after a
+   *  later failure picks up where it stopped. */
+  const setUpPortal = async (base: string) => {
+    const tag = reverseTag.trim();
+    // 1) reverse client (portal endpoint). Created once — a retry after a
+    //    later-step failure reuses the id instead of re-POSTing, which would
+    //    409 on the unique (inbound_id, email) index and strand an orphan.
+    let clientId = createdIdRef.current;
+    if (!clientId) {
+      clientId = (
+        await apiClient.post<Client>(
+          `${base}/inbounds/${inboundId}/clients`,
+          {
             email: email.trim(),
             uuid: null,
             auth: null,
@@ -122,53 +183,80 @@ export function ReverseWizard({
             note: null,
             traffic_limit_bytes: null,
             expires_at: null,
-          })
-        ).data.id;
-        createdIdRef.current = clientId;
-      }
-      // 2) optional routing rule sending traffic into the tunnel (added once).
-      //    Must come AFTER the client exists — the tag only becomes a legal
-      //    target once a client carries it (valid_rule_targets checks live rows).
-      if (tunnelMode !== 'none' && !ruleDoneRef.current) {
-        const cur = (await apiClient.get<PanelSettings>('/settings/panel')).data;
-        const rule: RoutingRule = {
-          id: uuid(),
-          enabled: true,
-          name: t('reverse.ruleName', { tag }),
-          domain: tunnelMode === 'domain' ? domains.map((d) => d.trim()).filter(Boolean) : [],
-          ip: [],
-          source_ip: [],
-          port: '',
-          source_port: '',
-          // 'all' needs an explicit matcher — xray rejects a condition-less
-          // rule ("no effective fields") and bricks the restart. tcp+udp
-          // catches every connection.
-          network: tunnelMode === 'all' ? ['tcp', 'udp'] : [],
-          protocol: [],
-          inbound_tag: [],
-          local_os: [],
-          user: [],
-          outbound_tag: tag,
-        };
-        // This PUT always changes routing fields, so it always drives a live
-        // push. Report the outcome, but keep going either way: the invite link
-        // is about the client and stays valid, and the step this leads to is the
-        // "Apply (restart xray)" button — which regenerates the config from the
-        // database and is exactly the remedy for a rule the live router didn't
-        // take. Stopping here would hide the link and leave no path forward.
-        const res = await apiClient.put<RoutingApplyResult>(
-          '/settings/panel',
-          mergePanelSettings(cur, {
-            xray_custom_rules: [...cur.xray_custom_rules, rule],
-            xray_rule_order: [...cur.xray_rule_order, rule.id],
-          }),
-        );
-        reportRouting(res.data ?? {}, message, t);
-        ruleDoneRef.current = true;
-      }
-      // 3) invite = the client's share-link, which now carries reverse=<tag>.
-      return (await apiClient.get<ShareLinkResponse>(`/clients/${clientId}/share-link`)).data.link;
-    },
+          },
+          callOpts(base),
+        )
+      ).data.id;
+      createdIdRef.current = clientId;
+    }
+    // 2) optional routing rule sending traffic into the tunnel (added once).
+    //    Must come AFTER the client exists — the tag only becomes a legal
+    //    target once a client carries it (valid_rule_targets checks live rows).
+    //    Its id is kept across retries and looked for first: a save can land
+    //    and still fail to answer (an error after the write, a node timing
+    //    out), and a blind retry would add the rule twice.
+    const ruleId = (ruleIdRef.current ??= uuid());
+    const cur =
+      tunnelMode === 'none'
+        ? null
+        : (await apiClient.get<PanelSettings>(`${base}/settings/panel`, callOpts(base))).data;
+    if (cur && !cur.xray_custom_rules.some((r) => r.id === ruleId)) {
+      const rule: RoutingRule = {
+        id: ruleId,
+        enabled: true,
+        name: t('reverse.ruleName', { tag }),
+        domain: tunnelMode === 'domain' ? domains.map((d) => d.trim()).filter(Boolean) : [],
+        ip: [],
+        source_ip: [],
+        port: '',
+        source_port: '',
+        // 'all' needs an explicit matcher — xray rejects a condition-less
+        // rule ("no effective fields") and bricks the restart. tcp+udp
+        // catches every connection.
+        network: tunnelMode === 'all' ? ['tcp', 'udp'] : [],
+        protocol: [],
+        inbound_tag: [],
+        local_os: [],
+        user: [],
+        outbound_tag: tag,
+      };
+      // This PUT always changes routing fields, so it always drives a live
+      // push. Report the outcome, but keep going either way: the invite link
+      // is about the client and stays valid, and the step this leads to is the
+      // "Apply (restart xray)" button — which regenerates the config from the
+      // database and is exactly the remedy for a rule the live router didn't
+      // take. Stopping here would hide the link and leave no path forward.
+      const res = await apiClient.put<RoutingApplyResult>(
+        `${base}/settings/panel`,
+        mergePanelSettings(cur, {
+          xray_custom_rules: [...cur.xray_custom_rules, rule],
+          xray_rule_order: [...cur.xray_rule_order, rule.id],
+        }),
+        callOpts(base),
+      );
+      reportRouting(res.data ?? {}, message, t);
+    }
+    // 3) invite = the client's share-link, which now carries reverse=<tag>.
+    const share = `${base}/clients/${clientId}/share-link`;
+    return (await apiClient.get<ShareLinkResponse>(share, callOpts(base))).data.link;
+  };
+
+  /** The bridge on the panel at `base` ('' = this one): an outbound made from
+   *  the portal's invite, under `tag`. */
+  const addBridge = async (base: string, imported: Partial<OutboundFormValues>, tag: string) => {
+    const values: OutboundFormValues = {
+      ...OUTBOUND_DEFAULTS,
+      ...imported,
+      tag,
+      enabled: true,
+    };
+    const ob = formToOutbound(values, null);
+    const cur = (await apiClient.get<CustomOutbound[]>(`${base}/outbounds`, callOpts(base))).data;
+    await apiClient.put(`${base}/outbounds`, [...cur, ob], callOpts(base));
+  };
+
+  const createPortal = useMutation({
+    mutationFn: () => setUpPortal(''),
     onSuccess: (link) => {
       setInvite(link);
       setStep(2);
@@ -183,15 +271,7 @@ export function ReverseWizard({
   const createBridge = useMutation({
     mutationFn: async () => {
       if (!parsed) throw new Error('no imported link');
-      const values: OutboundFormValues = {
-        ...OUTBOUND_DEFAULTS,
-        ...parsed,
-        tag: localTag.trim(),
-        enabled: true,
-      };
-      const ob = formToOutbound(values, null);
-      const cur = (await apiClient.get<CustomOutbound[]>('/outbounds')).data;
-      await apiClient.put('/outbounds', [...cur, ob]);
+      await addBridge('', parsed, localTag.trim());
     },
     onSuccess: () => {
       setStep(2);
@@ -200,10 +280,59 @@ export function ReverseWizard({
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.createBridgeFailed')),
   });
 
+  const createPair = useMutation({
+    mutationFn: async () => {
+      // The portal first: the bridge is made from its invite. The invite is
+      // kept, so a retry after a failed bridge does not redo the portal.
+      const link = inviteRef.current ?? (await setUpPortal(portalBase));
+      inviteRef.current = link;
+      const imported = parseOutboundLink(link);
+      if (!bridgeDoneRef.current) {
+        await addBridge(bridgeBase, imported, reverseTag.trim());
+        bridgeDoneRef.current = true;
+      }
+      return `${imported.address}:${imported.port}`;
+    },
+    onSuccess: (addr) => {
+      setPairAddr(addr);
+      setStep(2);
+      qc.invalidateQueries({ queryKey: ['clients-global'] });
+      qc.invalidateQueries({ queryKey: ['panel-settings'] });
+      qc.invalidateQueries({ queryKey: ['outbounds'] });
+      qc.invalidateQueries({ queryKey: ['node-api', nodeId] });
+    },
+    onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.createPairFailed')),
+  });
+
   const restart = useMutation({
     mutationFn: async () => apiClient.post('/xray/restart'),
     onSuccess: () => message.success(t('reverse.restarted')),
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.restartFailed')),
+  });
+
+  // A pair: both ends at once, and one failing does not hold up the other.
+  const restartBoth = useMutation({
+    mutationFn: () =>
+      Promise.allSettled([
+        apiClient.post('/xray/restart'),
+        apiClient.post(`${nodeBase}/xray/restart`, undefined, callOpts(nodeBase)),
+      ]),
+    onSuccess: (results) => {
+      const servers = [t('reverse.thisServer'), nodeName];
+      let failed = false;
+      results.forEach((r, i) => {
+        if (r.status === 'rejected') {
+          failed = true;
+          message.error(
+            t('reverse.restartFailedOn', {
+              server: servers[i],
+              error: apiErrorMessage(r.reason) ?? t('reverse.restartFailed'),
+            }),
+          );
+        }
+      });
+      if (!failed) message.success(t('reverse.restartedBoth'));
+    },
   });
 
   const importLink = () => {
@@ -226,13 +355,23 @@ export function ReverseWizard({
   // `hint` is mobile-only sub-copy (the compact header shows it under the step
   // title); antd Steps ignores the extra field on desktop.
   const steps = [
-    { title: t('reverse.stepRole'), hint: t('reverse.stepRoleHint') },
+    {
+      title: t('reverse.stepRole'),
+      hint: nodes.length > 0 ? t('reverse.stepRoleHintPair') : t('reverse.stepRoleHint'),
+    },
     role === 'bridge'
       ? { title: t('reverse.stepPasteInvite'), hint: t('reverse.stepPasteInviteHint') }
-      : { title: t('reverse.stepSetupPortal'), hint: t('reverse.stepSetupPortalHint') },
+      : role === 'pair'
+        ? { title: t('reverse.stepSetupPair'), hint: t('reverse.stepSetupPairHint') }
+        : { title: t('reverse.stepSetupPortal'), hint: t('reverse.stepSetupPortalHint') },
     {
       title: t('reverse.stepDone'),
-      hint: role === 'bridge' ? t('reverse.stepDoneBridgeHint') : t('reverse.stepDonePortalHint'),
+      hint:
+        role === 'bridge'
+          ? t('reverse.stepDoneBridgeHint')
+          : role === 'pair'
+            ? t('reverse.stepDonePairHint')
+            : t('reverse.stepDonePortalHint'),
     },
   ];
 
@@ -245,9 +384,9 @@ export function ReverseWizard({
       <div
         role="button"
         tabIndex={0}
-        onClick={() => setRole(val)}
+        onClick={() => pickRole(val)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') setRole(val);
+          if (e.key === 'Enter' || e.key === ' ') pickRole(val);
         }}
         style={{
           flex: 1,
@@ -279,11 +418,14 @@ export function ReverseWizard({
     >
       {roleCard('portal', t('reverse.rolePortal'), t('reverse.rolePortalDesc'))}
       {roleCard('bridge', t('reverse.roleBridge'), t('reverse.roleBridgeDesc'))}
+      {nodes.length > 0 && roleCard('pair', t('reverse.rolePair'), t('reverse.rolePairDesc'))}
     </div>
   );
 
-  const portalSetup = (
-    <Form layout="vertical">
+  // The portal's fields: on their own for a portal here, under the node and
+  // side pickers for a pair.
+  const portalFields = (
+    <>
       {/* Without this the empty list is indistinguishable from a real one, and
           `notFoundContent` states outright that the server has no VLESS inbound
           — advice to go create a duplicate of one that already exists. Disable
@@ -323,6 +465,42 @@ export function ReverseWizard({
       {tunnelMode === 'none' && (
         <Alert type="info" showIcon title={t('reverse.alertNone')} style={{ marginBottom: 8 }} />
       )}
+    </>
+  );
+
+  const portalSetup = <Form layout="vertical">{portalFields}</Form>;
+
+  const pairSetup = (
+    <Form layout="vertical">
+      <Form.Item label={t('reverse.node')} required>
+        <Select
+          value={nodeId}
+          onChange={(v: string) => {
+            resetProgress();
+            setNodeId(v);
+          }}
+          placeholder={t('reverse.nodePlaceholder')}
+          options={nodes.map((n) => ({
+            value: n.id,
+            label: n.status.state === 'online' ? n.name : `${n.name} (${t('reverse.nodeDown')})`,
+            // Both ends are written now: one that does not answer cannot be.
+            disabled: n.status.state !== 'online',
+          }))}
+        />
+      </Form.Item>
+      <Form.Item label={t('reverse.portalOn')} tooltip={t('reverse.portalOnHint')}>
+        <Radio.Group
+          value={portalOn}
+          onChange={(e) => {
+            resetProgress();
+            setPortalOn(e.target.value as PortalOn);
+          }}
+        >
+          <Radio value="here">{t('reverse.portalHere')}</Radio>
+          <Radio value="node">{t('reverse.portalOnNode')}</Radio>
+        </Radio.Group>
+      </Form.Item>
+      {portalFields}
     </Form>
   );
 
@@ -403,16 +581,27 @@ export function ReverseWizard({
     </Space>
   );
 
-  const body =
-    step === 0
-      ? roleStep
-      : step === 2
-        ? role === 'bridge'
-          ? bridgeResult
-          : portalResult
-        : role === 'bridge'
-          ? bridgeSetup
-          : portalSetup;
+  const pairResult = (
+    <Space orientation="vertical" style={{ width: '100%' }} size="middle">
+      <Alert
+        type="success"
+        showIcon
+        title={t('reverse.pairCreated', {
+          portal: portalOn === 'here' ? t('reverse.thisServer') : nodeName,
+          bridge: portalOn === 'here' ? nodeName : t('reverse.thisServer'),
+          addr: pairAddr,
+        })}
+      />
+      <Alert type="info" showIcon title={t('reverse.applyBothHint')} />
+      <Button type="primary" loading={restartBoth.isPending} onClick={() => restartBoth.mutate()}>
+        {t('reverse.applyBoth')}
+      </Button>
+    </Space>
+  );
+
+  const results = { portal: portalResult, bridge: bridgeResult, pair: pairResult };
+  const setups = { portal: portalSetup, bridge: bridgeSetup, pair: pairSetup };
+  const body = step === 0 || !role ? roleStep : step === 2 ? results[role] : setups[role];
 
   // ---- footer ----
   const canNextRole = role !== null;
@@ -423,6 +612,7 @@ export function ReverseWizard({
     // matcher and xray rejects it.
     (tunnelMode !== 'domain' || domains.some((d) => d.trim()));
   const canCreateBridge = !!parsed && localTag.trim() !== '';
+  const canCreatePair = !!nodeId && canCreatePortal;
 
   let footer: React.ReactNode;
   if (step === 0) {
@@ -436,6 +626,10 @@ export function ReverseWizard({
       role === 'bridge' ? (
         <Button key="create" type="primary" disabled={!canCreateBridge} loading={createBridge.isPending} onClick={() => createBridge.mutate()}>
           {t('reverse.createBridge')}
+        </Button>
+      ) : role === 'pair' ? (
+        <Button key="create" type="primary" disabled={!canCreatePair} loading={createPair.isPending} onClick={() => createPair.mutate()}>
+          {t('reverse.createPair')}
         </Button>
       ) : (
         <Button key="create" type="primary" disabled={!canCreatePortal} loading={createPortal.isPending} onClick={() => createPortal.mutate()}>

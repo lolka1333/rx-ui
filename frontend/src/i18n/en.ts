@@ -1543,6 +1543,11 @@ export const en: Dict = {
     stepDone: 'Done',
     stepCounter: 'Step {{n}} of {{total}}',
     stepRoleHint: 'Which side is this server — the public portal or the bridge behind NAT?',
+    stepRoleHintPair:
+      'Which side is this server — the public portal or the bridge behind NAT? Or set up both at once, here and on a node.',
+    stepSetupPair: 'Set up the pair',
+    stepSetupPairHint: 'Pick the node, the portal side and what enters the tunnel.',
+    stepDonePairHint: 'Restart xray on both ends.',
     stepSetupPortalHint: 'Pick a public VLESS inbound and choose what enters the tunnel.',
     stepPasteInviteHint: 'Paste the invite from the portal — it fills the outbound.',
     stepDonePortalHint: 'Copy the invite for the bridge, then apply the config.',
@@ -1553,6 +1558,18 @@ export const en: Dict = {
     roleBridge: 'Bridge',
     roleBridgeDesc:
       'This server is behind NAT. It dials out to the portal and traffic exits through here.',
+    rolePair: 'This server ↔ node',
+    rolePairDesc:
+      'Both ends from here: the portal on one server, the bridge on the other. No invite to copy, no login on the node.',
+    node: 'Node',
+    nodePlaceholder: 'Select a node',
+    nodeDown: 'unreachable',
+    portalOn: 'Where the portal is',
+    portalOnHint:
+      'The portal is the public end: the bridge dials it and clients connect to it. The bridge goes on the other end, and tunnel traffic exits through it.',
+    portalHere: 'Here, bridge on the node',
+    portalOnNode: 'On the node, bridge here',
+    thisServer: 'this server',
     inbound: 'VLESS inbound',
     inboundHint:
       'The bridge dials in as a client of this inbound. Create one on the Connections page first if the list is empty.',
@@ -1600,5 +1617,13 @@ export const en: Dict = {
     restartFailed: 'Restart failed',
     createPortalFailed: 'Failed to create portal',
     createBridgeFailed: 'Failed to create bridge',
+    pairCreated:
+      'Tunnel set up: the bridge ({{bridge}}) will dial the portal ({{portal}}, {{addr}}).',
+    applyBothHint: 'Reverse is core config: xray picks it up after a restart on both servers.',
+    applyBoth: 'Apply on both (restart xray)',
+    restartedBoth: 'xray restarted on both servers — the tunnel is applied',
+    restartFailedOn: '{{server}}: xray not restarted — {{error}}',
+    createPair: 'Set up tunnel',
+    createPairFailed: 'Could not set up the tunnel',
   },
 };
