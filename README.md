@@ -90,7 +90,9 @@ WorkingDirectory=/opt/rx-ui
 ExecStart=/opt/rx-ui/rx-ui
 # Shut down through the same path as Ctrl+C.
 KillSignal=SIGINT
-Restart=on-failure
+# `always`, not `on-failure`: the panel restarts itself (HTTPS, restored
+# backups) by exiting cleanly and relying on this to start it again.
+Restart=always
 LimitNOFILE=1048576
 
 [Install]
