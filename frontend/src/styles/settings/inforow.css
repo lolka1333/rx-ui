@@ -74,6 +74,23 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The same two tracks as the form rows, so the same stacking below the width
+   they need: the name, then the value and its action under it — lined up with
+   the name's text, past the icon tile (32px + the 12px gap). */
+@container settings-group (max-width: 511px) {
+  .app-settings-group .app-settings-inforow {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 10px;
+  }
+  .app-settings-group .app-settings-inforow-control {
+    padding-left: 44px;
+  }
+  /* With the line to itself the value can wrap instead of losing its end
+     ("Активна · токен д…"). */
+  .app-settings-group .app-settings-inforow-value {
+    white-space: normal;
+  }
+}
 /* The "Edit" button keeps its own size in the row instead of stretching with
    the value beside it. Its appearance is not set here — it comes from the antd
    props on the element (variant=filled, color=default). */

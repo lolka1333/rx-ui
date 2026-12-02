@@ -58,6 +58,12 @@
 .app-settings-tabs .ant-tabs-body-holder {
   padding: 22px 22px 24px;
 }
+/* On a phone 22px a side is a seventh of the screen spent around the cards. */
+@media (max-width: 575px) {
+  .app-settings-tabs .ant-tabs-body-holder {
+    padding: 14px 12px 16px;
+  }
+}
 
 /* Inside the container each field group stays its own card, at a radius one
    notch tighter than the container's 14px — an identically-rounded box nested
@@ -94,6 +100,18 @@
   grid-template-columns: minmax(240px, 1fr) minmax(200px, 460px);
   column-gap: 36px;
   align-items: center;
+}
+/* Those floors add up to 512px with the row's inset, and a card narrower than
+   that (a phone, a squeezed window) pushed the control off its right edge, cut
+   off by the card. Below it the row stacks: the name, then the control at full
+   width. Switch rows keep their own template (below, more specific) — a switch
+   fits beside its name at any width. */
+@container settings-group (max-width: 511px) {
+  .app-settings-tabs .app-settings-group .ant-form-item-row,
+  .app-settings-tabs .app-settings-group .app-settings-plaque {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
 }
 .app-settings-tabs .app-settings-group .ant-form-item-label > label {
   width: 100%;
@@ -254,6 +272,11 @@
   border-radius: 14px;
   /* Clip the row hairlines to the rounded corners. */
   overflow: hidden;
+  /* Rows lay out against the CARD, not the window: what a row has to fit in
+     depends on the sidebar and the zoom as much as on the screen, so a
+     viewport breakpoint guesses. The `@container settings-group` rules in
+     layout.css and inforow.css key off this. */
+  container: settings-group / inline-size;
 }
 /* On the near-black "очень тёмная" theme surface-2 is barely above the page,
    so borderless cards need a deliberately lighter flat fill to separate. */
