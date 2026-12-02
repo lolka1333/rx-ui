@@ -408,11 +408,19 @@ jobs:
         # releases/latest/download/rx-ui-linux-x86_64.tar.gz always resolves to
         # the newest release. A tag with a suffix (v1.2.0-rc1) is marked a
         # pre-release, which `latest` skips.
+        #
+        # A release made by hand in the web UI pushes its tag itself, which is
+        # what started this run: it already exists, so only the files are
+        # attached, and its title, notes and pre-release flag stay as written.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          pre=
-          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --generate-notes --verify-tag $pre
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            pre=
+            case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+              --generate-notes --verify-tag $pre
+          fi
