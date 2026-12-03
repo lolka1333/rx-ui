@@ -35,7 +35,7 @@ use std::{
     },
 };
 use tokio::sync::{RwLock, oneshot};
-use tower_http::{cors::CorsLayer, trace::TraceLayer};
+use tower_http::{compression::CompressionLayer, cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
@@ -456,6 +456,10 @@ pub async fn build_router(state: AppState) -> axum::Router {
             axum::routing::get(static_assets::serve_asset),
         )
         .route("/healthz", axum::routing::get(|| async { "ok" }))
+        // gzip for whoever asks: a main panel reads this one's client and
+        // inbound lists every 15 s when it is a node, and JSON shrinks about
+        // tenfold. Images and gRPC are left alone by the layer's defaults.
+        .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http());
     if cfg!(debug_assertions) {
         app = app.layer(CorsLayer::permissive());

@@ -12,7 +12,9 @@ workspace = true
 [dependencies]
 # Web framework
 axum = { version = "0.8", features = ["tower-log"] }
-tower-http = { version = "0.7", features = ["cors", "trace"] }
+# `compression-gzip`: the API's JSON lists, which a main panel reads off each
+# node every few seconds, shrink about tenfold.
+tower-http = { version = "0.7", features = ["cors", "trace", "compression-gzip"] }
 # Operator-provided HTTPS for the panel's own listener. `tls-rustls-no-provider`
 # reuses the aws-lc-rs CryptoProvider already in the tree (rustls/reqwest) instead
 # of pulling a second `ring` provider — we install it explicitly at startup so the
@@ -59,7 +61,8 @@ sysinfo = "0.40"
 # xray installer (GitHub release download + zip extraction).
 # reqwest 0.13 renamed `rustls-tls` → `rustls`; we also need `webpki-roots`
 # because the `rustls` flag no longer bundles a root cert store by default.
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "webpki-roots", "json"] }
+# `gzip`: asks the nodes for compressed answers (see `compression-gzip` above).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "webpki-roots", "json", "gzip"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Xray gRPC client (HandlerService for runtime inbound CRUD).
