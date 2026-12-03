@@ -15,6 +15,7 @@ import {
   Grid,
   Input,
   Modal,
+  Popover,
   Switch,
   Table,
   Tooltip,
@@ -35,7 +36,15 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { useTranslation } from 'react-i18next';
@@ -46,6 +55,7 @@ import { LoadError, LoadStale } from '@/components/LoadState';
 import { XrayUpdatesModal } from '@/components/XrayUpdatesModal';
 import { fmtBytes } from '@/lib/format';
 import { compareXrayTags } from '@/lib/xrayVersion';
+import { useDashboardOverview } from '@/api/overview';
 import { useInboundsFilter } from '@/stores/inboundsFilter';
 import { useNav } from '@/stores/nav';
 import type {
@@ -60,6 +70,7 @@ import type {
 } from '@/api/types';
 import type { TrafficSnapshotMap } from '@/pages/Clients/groups';
 import { mergeNodeTraffic, type NodeSharesMap } from '@/pages/Clients/nodeTraffic';
+import { fitCount } from '@/pages/Clients/tagFit';
 
 // The traffic stamp is UTC from SQLite's datetime('now'); shown in local time.
 dayjs.extend(utc);
@@ -79,6 +90,9 @@ const FOLD_MS = 180;
 const EXPAND_COLUMN = 44;
 /** `TrafficCell`'s colour for bytes moving now. */
 const TRAFFIC_LIVE = '#60a5fa';
+/** Each column as wide as what it shows, so a wide screen does not pull a
+ *  node's figures apart; a longer name still widens its own. */
+const NODE_COLUMNS = { node: 260, xray: 150, panel: 100, load: 170, clients: 100, traffic: 200 };
 /** The dashboard's own gauge colours, so a number reads the same on both. */
 const MEMORY_COLOR = '#06b6d4';
 const DISK_COLOR = '#22d3ee';
@@ -157,6 +171,9 @@ export function Nodes() {
     retry: false,
   });
   const latest = releasesQ.data?.find((r) => !r.prerelease)?.tag ?? null;
+  // This panel's own version, for a node's to be held against: the sidebar
+  // polls the same query, so this asks nothing more.
+  const ownVersion = useDashboardOverview().data?.panel_version ?? null;
   // Per node: its clients, from the per-email map the backend serves.
   const byNode = useMemo(() => {
     const out = new Map<string, NodeShares>();
@@ -373,11 +390,11 @@ export function Nodes() {
             {
               title: t('nodes.node'),
               key: 'node',
+              width: NODE_COLUMNS.node,
               render: (_, n) => {
                 const info = n.status.info;
                 const about = [
                   n.url,
-                  info?.panel_version && t('nodes.panelVersion', { version: info.panel_version }),
                   info &&
                     t('nodes.inboundsCount', {
                       enabled: info.inbounds_enabled,
@@ -418,6 +435,7 @@ export function Nodes() {
             {
               title: 'Xray',
               key: 'xray',
+              width: NODE_COLUMNS.xray,
               render: (_, n) => {
                 const info = n.status.info;
                 if (!info) return dash;
@@ -457,8 +475,47 @@ export function Nodes() {
               },
             },
             {
+              title: t('nodes.panelColumn'),
+              key: 'panel',
+              width: NODE_COLUMNS.panel,
+              render: (_, n) => {
+                const info = n.status.info;
+                if (!info) return dash;
+                // A panel from before the field says nothing: that is itself
+                // worth saying, it is too old for what this one sends it.
+                if (!info.panel_version) {
+                  return (
+                    <Tooltip title={t('nodes.panelVersionUnknown')}>
+                      <span style={{ fontSize: 12, color: token.colorWarningText }}>?</span>
+                    </Tooltip>
+                  );
+                }
+                const differs = ownVersion != null && info.panel_version !== ownVersion;
+                return (
+                  <Tooltip
+                    title={
+                      differs
+                        ? t('nodes.panelVersionDiffers', { version: ownVersion })
+                        : t('nodes.panelVersionSame')
+                    }
+                  >
+                    <span
+                      style={{
+                        fontSize: 12,
+                        whiteSpace: 'nowrap',
+                        color: differs ? token.colorWarningText : undefined,
+                      }}
+                    >
+                      v{info.panel_version}
+                    </span>
+                  </Tooltip>
+                );
+              },
+            },
+            {
               title: t('nodes.load'),
               key: 'load',
+              width: NODE_COLUMNS.load,
               render: (_, n) => {
                 const info = n.status.info;
                 if (!info) return dash;
@@ -516,6 +573,7 @@ export function Nodes() {
             {
               title: t('nodes.clients'),
               key: 'clients',
+              width: NODE_COLUMNS.clients,
               render: (_, n) => {
                 const online = (byNode.get(n.id) ?? []).filter(({ share }) => share.online).length;
                 return (
@@ -531,6 +589,7 @@ export function Nodes() {
             {
               title: t('nodes.traffic'),
               key: 'traffic',
+              width: NODE_COLUMNS.traffic,
               render: (_, n) => {
                 if (!n.traffic.updated_at) {
                   return (
@@ -561,9 +620,10 @@ export function Nodes() {
               },
             },
             {
+              // No width: what a wide screen leaves over gathers here, before
+              // the menu at the row's end, not between the figures.
               title: '',
               key: 'actions',
-              width: 48,
               align: 'right',
               render: (_, n) => {
                 // What goes through the node's API needs the node answering.
@@ -674,10 +734,19 @@ function LoadBar({ pct, color }: { pct: number; color: string }) {
   );
 }
 
-/** The nested table's columns: client, inbounds, traffic, expiry, rate now.
- *  Every row is its own grid on this template, so the columns line up. */
+/** The nested table's columns: client, inbounds, traffic, expiry, rate now,
+ *  and a last empty one. Every row is its own grid on this template, so the
+ *  columns line up. Each is as wide as what it shows, at most; what a wide
+ *  screen leaves over goes to the empty one at the end. Columns that grew
+ *  with the screen pulled a client's figures apart and drew a traffic bar
+ *  half its width, beside load bars of 100 px. */
 const CLIENT_COLUMNS =
-  'minmax(150px, 1.4fr) minmax(120px, 1.2fr) minmax(150px, 1.5fr) minmax(76px, 0.8fr) minmax(130px, 1fr)';
+  'minmax(140px, 220px) minmax(180px, 420px) 150px 90px 160px minmax(0, 1fr)';
+/** What the columns need at least, gaps (5 × 12) included: a narrower row
+ *  scrolls sideways, its lines drawn the whole way. */
+const CLIENT_MIN_WIDTH = 140 + 180 + 150 + 90 + 160 + 5 * 12;
+/** Between two inbound chips. */
+const CHIP_GAP = 4;
 /** An expiry this close shows amber. */
 const EXPIRY_WARN_MS = 3 * 24 * 3600 * 1000;
 
@@ -709,6 +778,117 @@ function termsOf(rows: Client[], inboundTag: (id: string) => string | undefined)
         : null,
     inbounds: [...new Set(rows.map((r) => inboundTag(r.inbound_id) ?? '?'))],
   };
+}
+
+/** A client's inbounds on the node, on one line: as many as fit, then a "+N"
+ *  that opens the rest — as the Clients page shows them. Measured in a hidden
+ *  copy of the line, and fitted again whenever the cell changes width. */
+function InboundChips({ tags }: { tags: string[] }) {
+  const { token } = theme.useToken();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(tags.length);
+  const chip: CSSProperties = {
+    flexShrink: 0,
+    whiteSpace: 'nowrap',
+    fontSize: 11,
+    lineHeight: '18px',
+    padding: '0 7px',
+    borderRadius: 6,
+    color: token.colorTextSecondary,
+    background: token.colorFillSecondary,
+  };
+  // A re-fit is due when the tags change, not on every poll's fresh array.
+  const signature = tags.join('\n');
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const measure = measureRef.current;
+    if (!box || !measure) return undefined;
+    const fit = () => {
+      const widths = Array.from(measure.children, (el) => (el as HTMLElement).offsetWidth);
+      const more = widths.pop() ?? 0;
+      setShown(fitCount(widths, more, CHIP_GAP, box.clientWidth));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [signature]);
+  const hidden = tags.slice(shown);
+  return (
+    <div
+      ref={boxRef}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        alignItems: 'center',
+        gap: CHIP_GAP,
+        overflow: 'hidden',
+        minWidth: 0,
+      }}
+    >
+      {/* Every chip and a "+N", laid out like the line and never seen: the
+          widths `fitCount` works from. */}
+      <div
+        ref={measureRef}
+        aria-hidden
+        style={{
+          position: 'absolute',
+          visibility: 'hidden',
+          pointerEvents: 'none',
+          display: 'flex',
+          gap: CHIP_GAP,
+        }}
+      >
+        {tags.map((tag) => (
+          <span key={tag} style={chip}>
+            {tag}
+          </span>
+        ))}
+        <span style={chip}>+{tags.length}</span>
+      </div>
+      {tags.slice(0, shown).map((tag) => (
+        <span key={tag} style={chip}>
+          {tag}
+        </span>
+      ))}
+      {hidden.length > 0 && (
+        // Click, not hover: a tap would fire both and flicker it shut.
+        <Popover
+          trigger="click"
+          content={
+            // One per line: a wrapped row keeps the width it was capped at, so
+            // two long tags that do not fit side by side leave a blank half.
+            // A column is as wide as its longest tag.
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: CHIP_GAP,
+                maxHeight: 240,
+                overflowY: 'auto',
+              }}
+            >
+              {hidden.map((tag) => (
+                <span
+                  key={tag}
+                  title={tag}
+                  style={{ ...chip, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          }
+        >
+          <button type="button" style={{ ...chip, border: 0, font: 'inherit', fontSize: 11, cursor: 'pointer' }}>
+            +{hidden.length}
+          </button>
+        </Popover>
+      )}
+    </div>
+  );
 }
 
 /** A node's clients, under its row, as a small table of their own: whether
@@ -749,10 +929,12 @@ function NodeClients({
       <Pill fg={token.colorTextSecondary} bg={token.colorFillSecondary}>{t('nodes.list.offManual')}</Pill>
     );
   return (
-    // A narrow screen scrolls the list sideways: antd clips an expanded row to
-    // the table's visible width.
-    <div style={{ overflowX: 'auto', padding }}>
-      <div style={{ minWidth: 660, fontSize: 12 }}>
+    // Zero width with a full-width floor: the list takes the row as wide as the
+    // table is, and never makes the table wider. Without it a client with many
+    // long inbound tags stretched the whole table past the screen, every node
+    // column with it. What does not fit scrolls here, sideways.
+    <div style={{ width: 0, minWidth: '100%', overflowX: 'auto', padding }}>
+      <div style={{ minWidth: CLIENT_MIN_WIDTH, fontSize: 12 }}>
         <div
           style={{
             display: 'grid',
@@ -817,27 +999,7 @@ function NodeClients({
                 )}
               </span>
 
-              <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, minWidth: 0 }}>
-                {terms.inbounds.map((tag) => (
-                  <span
-                    key={tag}
-                    style={{
-                      maxWidth: '100%',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      fontSize: 11,
-                      lineHeight: '18px',
-                      padding: '0 7px',
-                      borderRadius: 6,
-                      color: token.colorTextSecondary,
-                      background: token.colorFillSecondary,
-                    }}
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </span>
+              <InboundChips tags={terms.inbounds} />
 
               <Tooltip
                 title={
