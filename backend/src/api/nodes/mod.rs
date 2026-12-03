@@ -513,20 +513,44 @@ async fn handshake_ms(base: &str) -> Option<u32> {
 /// The client every request to a node goes through: bounded, and lenient about
 /// the certificate only where the operator said so for that node.
 fn http_client(insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        .danger_accept_invalid_certs(insecure_tls)
-        .build()
+    pooled(Calls::Reads, insecure_tls)
 }
 
 /// The client for a call the operator made through this panel (see
 /// [`ACTION_TIMEOUT`]).
 fn action_client(insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .connect_timeout(PROBE_TIMEOUT)
-        .timeout(ACTION_TIMEOUT)
-        .danger_accept_invalid_certs(insecure_tls)
-        .build()
+    pooled(Calls::Actions, insecure_tls)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Calls {
+    Reads,
+    Actions,
+}
+
+/// One client per kind of call, kept for the life of the process, so its pool
+/// holds the connections to each node open from one beat to the next. A client
+/// built per call opened a new connection for every request — three every 15 s
+/// per node, each a line in the node's firewall log.
+fn pooled(calls: Calls, insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
+    static CLIENTS: std::sync::LazyLock<
+        parking_lot::Mutex<HashMap<(Calls, bool), reqwest::Client>>,
+    > = std::sync::LazyLock::new(Default::default);
+    let mut clients = CLIENTS.lock();
+    if let Some(c) = clients.get(&(calls, insecure_tls)) {
+        return Ok(c.clone());
+    }
+    let builder = reqwest::Client::builder().danger_accept_invalid_certs(insecure_tls);
+    let client = match calls {
+        Calls::Reads => builder.timeout(PROBE_TIMEOUT),
+        Calls::Actions => builder
+            .connect_timeout(PROBE_TIMEOUT)
+            .timeout(ACTION_TIMEOUT),
+    }
+    .build()?;
+    clients.insert((calls, insecure_tls), client.clone());
+    drop(clients);
+    Ok(client)
 }
 
 /// GET a node's API with its key and decode the JSON — the shape every later
