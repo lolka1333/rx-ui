@@ -1,33 +1,40 @@
 /** Nodes — other panels this one manages.
  *
- *  The list of them, whether each answers right now, and its clients with what
- *  they used there. A node is an ordinary panel that issued a node key (its
- *  Settings → Access); the address and that key are all this side needs.
- *  Status is probed live by the backend on every refresh, so the page polls. */
+ *  One dense row per node: whether it answers, its xray, its load, its clients
+ *  and their traffic; under it, the clients themselves. A node is an ordinary
+ *  panel that issued a node key (its Settings → Access); the address and that
+ *  key are all this side needs. Its xray is updated, rolled back and restarted
+ *  from here, through its own API. Status is probed live by the backend on
+ *  every refresh, so the page polls. */
 import {
   App,
   Button,
   Card,
+  Dropdown,
   Form,
   Grid,
   Input,
   Modal,
-  Popconfirm,
-  Space,
   Switch,
   Table,
-  Tag,
   Tooltip,
   Typography,
+  theme,
 } from 'antd';
+import type { MenuProps } from 'antd';
 import {
+  CheckOutlined,
+  CloudDownloadOutlined,
   ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
+  ExportOutlined,
+  MoreOutlined,
   PlusOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc';
 import { useTranslation } from 'react-i18next';
@@ -35,11 +42,22 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
-import { TrafficCell } from '@/components/TrafficCell';
+import { XrayUpdatesModal } from '@/components/XrayUpdatesModal';
 import { fmtBytes } from '@/lib/format';
+import { compareXrayTags } from '@/lib/xrayVersion';
 import { useNav } from '@/stores/nav';
-import type { Client, NodeClientShare, NodeCreate, NodeState, NodeUpdate, NodeView } from '@/api/types';
-import type { NodeSharesMap } from '@/pages/Clients/nodeTraffic';
+import type {
+  Client,
+  Inbound,
+  NodeClientShare,
+  NodeCreate,
+  NodeState,
+  NodeUpdate,
+  NodeView,
+  XrayRelease,
+} from '@/api/types';
+import type { TrafficSnapshotMap } from '@/pages/Clients/groups';
+import { mergeNodeTraffic, type NodeSharesMap } from '@/pages/Clients/nodeTraffic';
 
 // The traffic stamp is UTC from SQLite's datetime('now'); shown in local time.
 dayjs.extend(utc);
@@ -49,22 +67,45 @@ dayjs.extend(utc);
 const POLL_MS = 10_000;
 /** Adding or re-pointing a node waits on the node's answer (up to 5 s). */
 const SAVE_TIMEOUT = 20_000;
+/** A restart answers once the node's xray is back with every inbound pushed;
+ *  the backend waits 30 s for that. */
+const RESTART_TIMEOUT = 40_000;
+/** How long a node's clients take to fold away: `node-reveal-fold` in
+ *  styles/nodes.css. */
+const FOLD_MS = 180;
+/** The expand toggle's column. */
+const EXPAND_COLUMN = 44;
+/** `TrafficCell`'s colour for bytes moving now. */
+const TRAFFIC_LIVE = '#60a5fa';
+/** The dashboard's own gauge colours, so a number reads the same on both. */
+const MEMORY_COLOR = '#06b6d4';
+const DISK_COLOR = '#22d3ee';
 
-const STATE_COLOR: Record<NodeState, string> = {
-  online: 'success',
-  offline: 'error',
-  unauthorized: 'warning',
-  error: 'error',
-};
+type NodeShares = { email: string; share: NodeClientShare }[];
 
 export function Nodes() {
   const { t } = useTranslation();
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const qc = useQueryClient();
+  const { token } = theme.useToken();
   const screens = Grid.useBreakpoint();
   const isMobile = !screens.md;
   // `undefined` = closed, `null` = adding, a node = editing it.
   const [editing, setEditing] = useState<NodeView | null | undefined>(undefined);
+  // Whose xray version is being picked. Kept through the dialog's closing
+  // animation; `seq` mounts it afresh on every open, so a pick made for one
+  // node, or before an install, does not greet the next one.
+  const [xrayFor, setXrayFor] = useState<{ id: string; seq: number } | null>(null);
+  const [xrayOpen, setXrayOpen] = useState(false);
+  // Rows showing their clients, and those folding away: a folding row stays
+  // expanded until its closing animation has played, then goes.
+  const [open, setOpen] = useState<string[]>([]);
+  const [folding, setFolding] = useState<string[]>([]);
+  const foldTimers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const timers = foldTimers.current;
+    return () => timers.forEach((id) => window.clearTimeout(id));
+  }, []);
   // Pages stay mounted; a hidden one must not keep asking every node.
   const isActive = useNav((st) => st.current === 'nodes');
 
@@ -79,15 +120,42 @@ export function Nodes() {
     queryFn: async () => (await apiClient.get<NodeSharesMap>('/nodes/traffic')).data,
     refetchInterval: isActive ? POLL_MS : false,
   });
+  // Polled too: the nodes' rows in it carry each user's limit and expiry.
   const clientsQ = useQuery({
     queryKey: ['clients-global', null],
     queryFn: async () => (await apiClient.get<Client[]>('/clients')).data,
+    refetchInterval: isActive ? POLL_MS : false,
   });
-  const page = useLoadState([nodesQ], [trafficQ, clientsQ]);
+  // This panel's own usage per email: with the nodes' shares, what a user's
+  // limit is held to.
+  const statsQ = useQuery({
+    queryKey: ['clients-stats'],
+    queryFn: async () => (await apiClient.get<TrafficSnapshotMap>('/clients/stats')).data,
+    refetchInterval: isActive ? POLL_MS : false,
+  });
+  // The nodes' inbounds, for the tags of a client's rows.
+  const nodeInboundsQ = useQuery({
+    queryKey: ['nodes-inbounds'],
+    queryFn: async () => (await apiClient.get<Inbound[]>('/nodes/inbounds')).data,
+    refetchInterval: isActive ? POLL_MS : false,
+  });
+  const page = useLoadState([nodesQ], [trafficQ, clientsQ, statsQ, nodeInboundsQ]);
   const nodes = nodesQ.data ?? [];
+  // The newest stable xray, for the "↑" mark. The same query as this panel's
+  // own update dialog, so the two share one read of GitHub. Not part of the
+  // page's load state: GitHub out of reach is no reason to grey the nodes out.
+  const releasesQ = useQuery({
+    queryKey: ['xray-releases', 'official'],
+    queryFn: async () =>
+      (await apiClient.get<XrayRelease[]>('/xray/releases', { params: { limit: 6 } })).data,
+    enabled: isActive && nodes.length > 0,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const latest = releasesQ.data?.find((r) => !r.prerelease)?.tag ?? null;
   // Per node: its clients, from the per-email map the backend serves.
   const byNode = useMemo(() => {
-    const out = new Map<string, { email: string; share: NodeClientShare }[]>();
+    const out = new Map<string, NodeShares>();
     for (const [email, shares] of Object.entries(trafficQ.data ?? {})) {
       // A user that left the node still counts toward its limit, but is not
       // one of the node's clients any more.
@@ -107,6 +175,27 @@ export function Nodes() {
     () => new Set((clientsQ.data ?? []).filter((c) => !c.id.startsWith('node:')).map((c) => c.email)),
     [clientsQ.data],
   );
+  // Those node rows, per node and then per email.
+  const nodeRows = useMemo(() => {
+    const out = new Map<string, Map<string, Client[]>>();
+    for (const c of clientsQ.data ?? []) {
+      if (!c.id.startsWith('node:')) continue;
+      const node = c.id.slice('node:'.length, c.id.indexOf(':', 'node:'.length));
+      const byEmail = out.get(node) ?? new Map<string, Client[]>();
+      byEmail.set(c.email, [...(byEmail.get(c.email) ?? []), c]);
+      out.set(node, byEmail);
+    }
+    return out;
+  }, [clientsQ.data]);
+  // Tags come as `<tag> · <node>`; the list under a node drops its name.
+  const inboundTags = useMemo(
+    () => new Map((nodeInboundsQ.data ?? []).map((ib) => [ib.id, ib.tag])),
+    [nodeInboundsQ.data],
+  );
+  const totals = useMemo(
+    () => mergeNodeTraffic(statsQ.data ?? {}, trafficQ.data ?? {}),
+    [statsQ.data, trafficQ.data],
+  );
 
   const del = useMutation({
     mutationFn: async (id: string) => apiClient.delete(`/nodes/${id}`),
@@ -116,9 +205,81 @@ export function Nodes() {
     },
     onError: (err: unknown) => message.error(apiErrorMessage(err) ?? t('common.error')),
   });
+  const restart = useMutation({
+    mutationFn: async (n: NodeView) =>
+      apiClient.post(`/nodes/${n.id}/api/xray/restart`, undefined, { timeout: RESTART_TIMEOUT }),
+    onSuccess: (_d, n) => {
+      message.success(t('nodes.xray.restarted', { name: n.name }));
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+    },
+    onError: (err: unknown) => message.error(apiErrorMessage(err) ?? t('common.error')),
+  });
 
   if (page.blocked) return null;
   if (page.failed) return <LoadError state={page} />;
+
+  const toggleClients = (id: string) => {
+    const timer = foldTimers.current.get(id);
+    if (timer !== undefined) {
+      // Pressed again while folding: it unfolds back.
+      window.clearTimeout(timer);
+      foldTimers.current.delete(id);
+      setFolding((f) => f.filter((k) => k !== id));
+    } else if (!open.includes(id)) {
+      setOpen((o) => [...o, id]);
+    } else {
+      setFolding((f) => [...f, id]);
+      foldTimers.current.set(
+        id,
+        window.setTimeout(() => {
+          foldTimers.current.delete(id);
+          setFolding((f) => f.filter((k) => k !== id));
+          setOpen((o) => o.filter((k) => k !== id));
+        }, FOLD_MS),
+      );
+    }
+  };
+  const openXray = (n: NodeView) => {
+    setXrayFor((cur) => ({ id: n.id, seq: (cur?.seq ?? 0) + 1 }));
+    setXrayOpen(true);
+  };
+  const onMenu = (n: NodeView, key: string) => {
+    switch (key) {
+      case 'xray':
+        openXray(n);
+        break;
+      case 'restart':
+        modal.confirm({
+          title: t('nodes.xray.restartConfirm', { name: n.name }),
+          content: t('nodes.xray.restartBody'),
+          okText: t('nodes.xray.restartOk'),
+          cancelText: t('common.cancel'),
+          // The outcome is told by the mutation; the dialog closes either way.
+          onOk: () => restart.mutateAsync(n).catch(() => undefined),
+        });
+        break;
+      case 'open':
+        window.open(n.url, '_blank', 'noopener,noreferrer');
+        break;
+      case 'edit':
+        setEditing(n);
+        break;
+      case 'delete':
+        modal.confirm({
+          title: t('nodes.deleteConfirm', { name: n.name }),
+          okText: t('common.delete'),
+          okType: 'danger',
+          cancelText: t('common.cancel'),
+          onOk: () => del.mutateAsync(n.id).catch(() => undefined),
+        });
+        break;
+    }
+  };
+  const stateColor = (s: NodeState) =>
+    s === 'online' ? token.colorSuccess : s === 'unauthorized' ? token.colorWarning : token.colorError;
+  const dash = <Typography.Text type="secondary">—</Typography.Text>;
+  // The live row, so the dialog shows the version the node runs now.
+  const xrayNode = xrayFor ? nodes.find((n) => n.id === xrayFor.id) : undefined;
 
   const addButton = (
     <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditing(null)}>
@@ -157,34 +318,92 @@ export function Nodes() {
           size={isMobile ? 'small' : 'middle'}
           expandable={{
             rowExpandable: (n) => (byNode.get(n.id)?.length ?? 0) > 0,
+            expandedRowKeys: open,
+            // Fixed, so the client list below can line up with the name.
+            columnWidth: EXPAND_COLUMN,
+            // The cell's padding moves inside the folding block, or the
+            // block could never fold below it.
+            expandedRowClassName: () => 'app-node-clients-row',
+            // A bare plus that turns into a minus — antd's own sits in a ring.
+            expandIcon: ({ expandable, record }) => {
+              if (!expandable) return null;
+              const shown = open.includes(record.id) && !folding.includes(record.id);
+              return (
+                <button
+                  type="button"
+                  className="app-node-expand"
+                  aria-expanded={shown}
+                  aria-label={t(shown ? 'nodes.hideClients' : 'nodes.showClients')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleClients(record.id);
+                  }}
+                >
+                  <span className="app-node-expand-glyph" aria-hidden="true" />
+                </button>
+              );
+            },
             expandedRowRender: (n) => (
-              <NodeClients rows={byNode.get(n.id) ?? []} localEmails={localEmails} />
+              <div className={folding.includes(n.id) ? 'app-node-reveal is-folding' : 'app-node-reveal'}>
+                <div className="app-node-reveal-inner">
+                  <NodeClients
+                    rows={byNode.get(n.id) ?? []}
+                    nodeRows={nodeRows.get(n.id) ?? new Map()}
+                    inboundTag={(id) => inboundTags.get(id)?.replace(` · ${n.name}`, '')}
+                    totals={totals}
+                    localEmails={localEmails}
+                    // Each client's dot under the node's: past the expand
+                    // column and the name cell's 8 px inset.
+                    padding={`${isMobile ? 8 : 12}px 16px ${isMobile ? 8 : 14}px ${EXPAND_COLUMN + 8}px`}
+                  />
+                </div>
+              </div>
             ),
           }}
           columns={[
             {
               title: t('nodes.node'),
               key: 'node',
-              render: (_, n) => (
-                <Space orientation="vertical" size={0}>
-                  <Typography.Text strong>{n.name}</Typography.Text>
-                  <Typography.Text type="secondary" style={{ fontSize: 12, fontFamily: 'var(--font-mono)' }}>
-                    {n.url}
-                  </Typography.Text>
-                </Space>
-              ),
-            },
-            {
-              title: t('nodes.status'),
-              key: 'status',
               render: (_, n) => {
-                const tag = (
-                  <Tag color={STATE_COLOR[n.status.state]} style={{ marginInlineEnd: 0 }}>
-                    {t(`nodes.state.${n.status.state}`)}
-                    {n.status.latency_ms != null && ` · ${n.status.latency_ms} ms`}
-                  </Tag>
+                const info = n.status.info;
+                const about = [
+                  n.url,
+                  info?.panel_version && t('nodes.panelVersion', { version: info.panel_version }),
+                  info &&
+                    t('nodes.inboundsCount', {
+                      enabled: info.inbounds_enabled,
+                      total: info.inbounds_total,
+                    }),
+                ].filter((line): line is string => Boolean(line));
+                return (
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, whiteSpace: 'nowrap' }}>
+                      <Dot color={stateColor(n.status.state)} label={t(`nodes.state.${n.status.state}`)} />
+                      <Typography.Text style={{ fontWeight: 500 }}>{n.name}</Typography.Text>
+                      {n.status.state === 'online' ? (
+                        n.status.latency_ms != null && (
+                          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                            {n.status.latency_ms} ms
+                          </Typography.Text>
+                        )
+                      ) : (
+                        <Tooltip title={n.status.detail}>
+                          <span style={{ fontSize: 11, color: stateColor(n.status.state) }}>
+                            {t(`nodes.state.${n.status.state}`)}
+                          </span>
+                        </Tooltip>
+                      )}
+                    </div>
+                    <Tooltip title={about.map((line) => <div key={line}>{line}</div>)}>
+                      <Typography.Text
+                        type="secondary"
+                        style={{ display: 'block', marginLeft: 15, fontSize: 11, fontFamily: 'var(--font-mono)' }}
+                      >
+                        {n.url.replace(/^https?:\/\//, '')}
+                      </Typography.Text>
+                    </Tooltip>
+                  </div>
                 );
-                return n.status.detail ? <Tooltip title={n.status.detail}>{tag}</Tooltip> : tag;
               },
             },
             {
@@ -192,22 +411,39 @@ export function Nodes() {
               key: 'xray',
               render: (_, n) => {
                 const info = n.status.info;
-                if (!info) return <Typography.Text type="secondary">—</Typography.Text>;
+                if (!info) return dash;
+                // The mark compares with the official releases, so it says
+                // nothing about a node last installed from a fork.
+                const official =
+                  (localStorage.getItem(`xray-installed-src:${n.id}`) ?? 'official') === 'official';
+                const ahead = official ? compareXrayTags(latest, info.xray_version) : null;
                 return (
-                  <Space size={6}>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: '50%',
-                        display: 'inline-block',
-                        background: info.xray_running ? 'var(--success)' : 'var(--text-3)',
-                      }}
-                    />
-                    <Typography.Text>
-                      {info.xray_running ? (info.xray_version ?? '?') : t('nodes.xrayStopped')}
-                    </Typography.Text>
-                  </Space>
+                  <div style={{ whiteSpace: 'nowrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                      <span style={info.xray_running ? undefined : { color: token.colorTextTertiary }}>
+                        {info.xray_version ?? '?'}
+                      </span>
+                      {!info.xray_running ? (
+                        <Pill fg={token.colorWarningText} bg={token.colorWarningBg}>
+                          {t('nodes.xrayStopped')}
+                        </Pill>
+                      ) : (
+                        ahead !== null &&
+                        ahead <= 0 && (
+                          <Tooltip title={t('nodes.xray.upToDate')}>
+                            <CheckOutlined style={{ color: token.colorSuccess, fontSize: 12 }} />
+                          </Tooltip>
+                        )
+                      )}
+                    </div>
+                    {ahead !== null && ahead > 0 && (
+                      <Tooltip title={t('nodes.xray.updateAvailable', { tag: latest })}>
+                        <button type="button" className="app-node-update" onClick={() => openXray(n)}>
+                          ↑ {latest}
+                        </button>
+                      </Tooltip>
+                    )}
+                  </div>
                 );
               },
             },
@@ -216,136 +452,470 @@ export function Nodes() {
               key: 'load',
               render: (_, n) => {
                 const info = n.status.info;
-                if (!info) return <Typography.Text type="secondary">—</Typography.Text>;
-                return (
-                  <Typography.Text type="secondary">
-                    CPU {Math.round(info.cpu_percent)}% · RAM {fmtBytes(info.memory_used_bytes)} /{' '}
-                    {fmtBytes(info.memory_total_bytes)}
-                  </Typography.Text>
-                );
-              },
-            },
-            {
-              title: t('nodes.inbounds'),
-              key: 'inbounds',
-              render: (_, n) =>
-                n.status.info ? (
-                  <Typography.Text>
-                    {n.status.info.inbounds_enabled} / {n.status.info.inbounds_total}
-                  </Typography.Text>
-                ) : (
-                  <Typography.Text type="secondary">—</Typography.Text>
-                ),
-            },
-            {
-              title: t('nodes.clients'),
-              key: 'clients',
-              render: (_, n) => <Typography.Text>{n.traffic.clients}</Typography.Text>,
-            },
-            {
-              title: t('nodes.traffic'),
-              key: 'traffic',
-              width: 200,
-              render: (_, n) => {
-                if (!n.traffic.updated_at) {
-                  return <Typography.Text type="secondary">{t('nodes.trafficNotRead')}</Typography.Text>;
-                }
-                // Moving while any of its clients is, as on the Clients page.
-                const live = (byNode.get(n.id) ?? []).some(
-                  ({ share }) => share.uplink_bps > 0 || share.downlink_bps > 0,
-                );
+                if (!info) return dash;
+                const cpu = Math.round(info.cpu_percent);
+                const ram =
+                  info.memory_total_bytes > 0
+                    ? Math.round((info.memory_used_bytes / info.memory_total_bytes) * 100)
+                    : 0;
+                // Zero when the node could not tell which disk it runs from: no bar then.
+                const disk =
+                  info.disk_total_bytes > 0
+                    ? Math.round((info.disk_used_bytes / info.disk_total_bytes) * 100)
+                    : null;
+                const label = { fontSize: 10, lineHeight: 1, color: token.colorTextTertiary };
                 return (
                   <Tooltip
-                    title={t('nodes.trafficReadAt', {
-                      time: dayjs.utc(n.traffic.updated_at).local().format('DD.MM HH:mm:ss'),
-                    })}
+                    title={
+                      <>
+                        CPU {cpu}%
+                        <br />
+                        RAM {fmtBytes(info.memory_used_bytes)} / {fmtBytes(info.memory_total_bytes)}
+                        {disk != null && (
+                          <>
+                            <br />
+                            Disk {fmtBytes(info.disk_used_bytes)} / {fmtBytes(info.disk_total_bytes)}
+                          </>
+                        )}
+                      </>
+                    }
                   >
-                    <div>
-                      <TrafficCell
-                        up={fmtBytes(n.traffic.uplink_total)}
-                        down={fmtBytes(n.traffic.downlink_total)}
-                        live={live}
-                      />
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'auto 1fr',
+                        alignItems: 'center',
+                        gap: '5px 8px',
+                        width: 128,
+                      }}
+                    >
+                      <span style={label}>CPU</span>
+                      <LoadBar pct={cpu} color={token.colorPrimary} />
+                      <span style={label}>RAM</span>
+                      <LoadBar pct={ram} color={MEMORY_COLOR} />
+                      {disk != null && (
+                        <>
+                          <span style={label}>Disk</span>
+                          <LoadBar pct={disk} color={DISK_COLOR} />
+                        </>
+                      )}
                     </div>
                   </Tooltip>
                 );
               },
             },
             {
-              title: t('nodes.panel'),
-              key: 'panel',
-              render: (_, n) => (
-                <Typography.Text type="secondary">
-                  {n.status.info?.panel_version ? `v${n.status.info.panel_version}` : '—'}
-                </Typography.Text>
-              ),
+              title: t('nodes.clients'),
+              key: 'clients',
+              render: (_, n) => {
+                const online = (byNode.get(n.id) ?? []).filter(({ share }) => share.online).length;
+                return (
+                  <Tooltip title={t('nodes.clientsOnline', { online, total: n.traffic.clients })}>
+                    <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                      {online}{' '}
+                      <span style={{ color: token.colorTextTertiary }}>/ {n.traffic.clients}</span>
+                    </span>
+                  </Tooltip>
+                );
+              },
+            },
+            {
+              title: t('nodes.traffic'),
+              key: 'traffic',
+              render: (_, n) => {
+                if (!n.traffic.updated_at) {
+                  return (
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t('nodes.trafficNotRead')}
+                    </Typography.Text>
+                  );
+                }
+                // Moving while any of its clients is, as on the Clients page.
+                const live = (byNode.get(n.id) ?? []).some(
+                  ({ share }) => share.uplink_bps > 0 || share.downlink_bps > 0,
+                );
+                // The arrows take the live blue of the Clients page's traffic bar.
+                const arrow = live ? { color: TRAFFIC_LIVE } : undefined;
+                return (
+                  <Tooltip
+                    title={t('nodes.trafficReadAt', {
+                      time: dayjs.utc(n.traffic.updated_at).local().format('DD.MM HH:mm:ss'),
+                    })}
+                  >
+                    <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                      <span style={arrow}>↑</span> {fmtBytes(n.traffic.uplink_total)}
+                      {'  '}
+                      <span style={arrow}>↓</span> {fmtBytes(n.traffic.downlink_total)}
+                    </Typography.Text>
+                  </Tooltip>
+                );
+              },
             },
             {
               title: '',
               key: 'actions',
-              width: 96,
-              render: (_, n) => (
-                <Space size={4}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<EditOutlined />}
-                    aria-label={t('common.edit')}
-                    onClick={() => setEditing(n)}
-                  />
-                  <Popconfirm
-                    title={t('nodes.deleteConfirm', { name: n.name })}
-                    okType="danger"
-                    okText={t('common.delete')}
-                    cancelText={t('common.cancel')}
-                    onConfirm={() => del.mutate(n.id)}
+              width: 48,
+              align: 'right',
+              render: (_, n) => {
+                // What goes through the node's API needs the node answering.
+                const reachable = n.status.state === 'online';
+                const items: MenuProps['items'] = [
+                  {
+                    key: 'xray',
+                    icon: <CloudDownloadOutlined />,
+                    label: t('nodes.xray.menu'),
+                    disabled: !reachable,
+                  },
+                  {
+                    key: 'restart',
+                    icon: <ReloadOutlined />,
+                    label: t('nodes.xray.restart'),
+                    disabled: !reachable,
+                  },
+                  { key: 'open', icon: <ExportOutlined />, label: t('nodes.openPanel') },
+                  { type: 'divider' },
+                  { key: 'edit', icon: <EditOutlined />, label: t('common.edit') },
+                  { key: 'delete', icon: <DeleteOutlined />, label: t('common.delete'), danger: true },
+                ];
+                return (
+                  <Dropdown
+                    trigger={['click']}
+                    placement="bottomRight"
+                    menu={{ items, onClick: ({ key }) => onMenu(n, key) }}
                   >
-                    <Button type="text" danger size="small" icon={<DeleteOutlined />} aria-label={t('common.delete')} />
-                  </Popconfirm>
-                </Space>
-              ),
+                    <Button type="text" size="small" icon={<MoreOutlined />} aria-label={t('nodes.actions')} />
+                  </Dropdown>
+                );
+              },
             },
           ]}
         />
       )}
 
       <NodeFormModal editing={editing} onClose={() => setEditing(undefined)} />
+      {xrayFor && xrayNode && (
+        <XrayUpdatesModal
+          key={`${xrayFor.id}:${xrayFor.seq}`}
+          open={xrayOpen}
+          onClose={() => setXrayOpen(false)}
+          currentVersion={xrayNode.status.info?.xray_version ?? null}
+          node={{ id: xrayNode.id, name: xrayNode.name }}
+        />
+      )}
     </div>
   );
 }
 
-/** A node's clients, under its row: what each used there, and whether this
- *  panel has the same email — a client only a node knows shows nowhere else. */
+function Dot({ color, size = 8, label }: { color: string; size?: number; label?: string }) {
+  return (
+    <span
+      role={label ? 'img' : undefined}
+      aria-label={label}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: '50%',
+        display: 'inline-block',
+        flex: '0 0 auto',
+        background: color,
+      }}
+    />
+  );
+}
+
+function Pill({ fg, bg, children }: { fg: string; bg: string; children: ReactNode }) {
+  return (
+    <span
+      style={{
+        fontSize: 10,
+        lineHeight: '16px',
+        padding: '0 6px',
+        borderRadius: 6,
+        color: fg,
+        background: bg,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** One thin load gauge; warm as it nears full. */
+function LoadBar({ pct, color }: { pct: number; color: string }) {
+  const { token } = theme.useToken();
+  const fill = pct >= 90 ? token.colorError : pct >= 75 ? token.colorWarning : color;
+  return (
+    <div style={{ height: 4, borderRadius: 2, overflow: 'hidden', background: token.colorFillSecondary }}>
+      <div
+        style={{
+          width: `${Math.min(100, Math.max(0, pct))}%`,
+          height: '100%',
+          borderRadius: 2,
+          background: fill,
+          transition: 'width 0.3s',
+        }}
+      />
+    </div>
+  );
+}
+
+/** The nested table's columns: client, inbounds, traffic, expiry, rate now.
+ *  Every row is its own grid on this template, so the columns line up. */
+const CLIENT_COLUMNS =
+  'minmax(150px, 1.4fr) minmax(120px, 1.2fr) minmax(150px, 1.5fr) minmax(76px, 0.8fr) minmax(130px, 1fr)';
+/** An expiry this close shows amber. */
+const EXPIRY_WARN_MS = 3 * 24 * 3600 * 1000;
+
+/** What the node's rows of one user say, folded into one line: the user's
+ *  terms are the same on every row (they are kept in step), a row per inbound. */
+interface UserTerms {
+  /** `null` when any row is unlimited. */
+  limit: number | null;
+  /** The soonest. */
+  expiresAt: string | null;
+  /** Why the user is off on this node: set only when every row is. */
+  off: string | null;
+  inbounds: string[];
+}
+
+function termsOf(rows: Client[], inboundTag: (id: string) => string | undefined): UserTerms {
+  const limits = rows.map((r) => r.traffic_limit_bytes);
+  const expiries = rows.map((r) => r.expires_at).filter((e): e is string => e != null);
+  return {
+    limit:
+      rows.length === 0 || limits.some((l) => l == null || l <= 0)
+        ? null
+        : Math.max(...limits.map((l) => l ?? 0)),
+    // SQLite's `YYYY-MM-DD HH:MM:SS` sorts as text.
+    expiresAt: expiries.length ? expiries.reduce((a, b) => (b < a ? b : a)) : null,
+    off:
+      rows.length > 0 && rows.every((r) => !r.enabled)
+        ? (rows.find((r) => r.disabled_reason)?.disabled_reason ?? 'manual')
+        : null,
+    inbounds: [...new Set(rows.map((r) => inboundTag(r.inbound_id) ?? '?'))],
+  };
+}
+
+/** A node's clients, under its row, as a small table of their own: whether
+ *  each is on now, the inbounds it has there, its traffic against its limit,
+ *  when it runs out, and what it moves right now. A client only the node
+ *  knows is marked: it shows nowhere else on this panel. */
 function NodeClients({
   rows,
+  nodeRows,
+  inboundTag,
+  totals,
   localEmails,
+  padding,
 }: {
-  rows: { email: string; share: NodeClientShare }[];
+  rows: NodeShares;
+  /** The node's client rows of each email. */
+  nodeRows: Map<string, Client[]>;
+  inboundTag: (id: string) => string | undefined;
+  /** Each email's traffic on every server, which its limit is held to. */
+  totals: TrafficSnapshotMap;
   localEmails: Set<string>;
+  padding: string;
 }) {
   const { t } = useTranslation();
+  const { token } = theme.useToken();
+  // Who is on now first.
+  const sorted = [...rows].sort(
+    (a, b) => Number(b.share.online) - Number(a.share.online) || a.email.localeCompare(b.email),
+  );
+  const head = { fontSize: 11, color: token.colorTextTertiary };
+  const muted = { fontSize: 11, color: token.colorTextTertiary };
+  const offPill = (reason: string) =>
+    reason === 'quota' || reason === 'shared_quota' ? (
+      <Pill fg={token.colorErrorText} bg={token.colorErrorBg}>{t('nodes.list.offQuota')}</Pill>
+    ) : reason === 'expired' ? (
+      <Pill fg={token.colorErrorText} bg={token.colorErrorBg}>{t('nodes.list.offExpired')}</Pill>
+    ) : (
+      <Pill fg={token.colorTextSecondary} bg={token.colorFillSecondary}>{t('nodes.list.offManual')}</Pill>
+    );
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '6px 16px', alignItems: 'center', padding: '4px 8px' }}>
-      {rows.map(({ email, share }) => (
-        <span key={email} style={{ display: 'contents' }}>
-          <span
-            aria-label={share.online ? t('clients.statusOnline') : t('clients.statusOffline')}
-            style={{
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              background: share.online ? 'var(--success)' : 'var(--text-3)',
-            }}
-          />
-          <Space size={8}>
-            <Typography.Text>{email}</Typography.Text>
-            {!localEmails.has(email) && <Tag style={{ marginInlineEnd: 0 }}>{t('nodes.onlyOnNode')}</Tag>}
-          </Space>
-          <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-            ↑ {fmtBytes(share.uplink_total)} ↓ {fmtBytes(share.downlink_total)}
-          </Typography.Text>
-        </span>
-      ))}
+    // A narrow screen scrolls the list sideways: antd clips an expanded row to
+    // the table's visible width.
+    <div style={{ overflowX: 'auto', padding }}>
+      <div style={{ minWidth: 660, fontSize: 12 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: CLIENT_COLUMNS,
+            gap: 12,
+            padding: '0 0 8px',
+            borderBottom: `1px solid ${token.colorBorderSecondary}`,
+          }}
+        >
+          <span style={head}>{t('nodes.list.client')}</span>
+          <span style={head}>{t('nodes.list.inbounds')}</span>
+          <span style={head}>{t('nodes.list.traffic')}</span>
+          <span style={head}>{t('nodes.list.expires')}</span>
+          <span style={head}>{t('nodes.list.now')}</span>
+        </div>
+        {sorted.map(({ email, share }, i) => {
+          const terms = termsOf(nodeRows.get(email) ?? [], inboundTag);
+          const here = share.uplink_total + share.downlink_total;
+          const total = totals[email]
+            ? totals[email].uplink_total + totals[email].downlink_total
+            : here;
+          const pct = terms.limit ? Math.min(100, (total / terms.limit) * 100) : 0;
+          const fill = pct >= 100 ? token.colorError : pct >= 80 ? token.colorWarning : token.colorPrimary;
+          const expires = terms.expiresAt ? dayjs.utc(terms.expiresAt).local() : null;
+          const left = expires ? expires.diff(dayjs()) : null;
+          const moving = share.uplink_bps > 0 || share.downlink_bps > 0;
+          return (
+            <div
+              key={email}
+              className="app-node-client"
+              style={
+                {
+                  display: 'grid',
+                  gridTemplateColumns: CLIENT_COLUMNS,
+                  gap: 12,
+                  alignItems: 'center',
+                  padding: '9px 0',
+                  borderBottom:
+                    i < sorted.length - 1 ? `1px solid ${token.colorFillSecondary}` : undefined,
+                  // One after another as the list opens; a long list stops
+                  // waiting after the first dozen.
+                  '--i': Math.min(i, 12),
+                } as CSSProperties
+              }
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                <Dot
+                  color={share.online ? token.colorSuccess : 'var(--text-3)'}
+                  label={share.online ? t('clients.statusOnline') : t('clients.statusOffline')}
+                />
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {email}
+                </span>
+                {!localEmails.has(email) && (
+                  <Tooltip title={t('nodes.onlyOnNode')}>
+                    <span>
+                      <Pill fg={token.colorWarningText} bg={token.colorWarningBg}>
+                        {t('nodes.onlyOnNodeShort')}
+                      </Pill>
+                    </span>
+                  </Tooltip>
+                )}
+              </span>
+
+              <span style={{ display: 'flex', flexWrap: 'wrap', gap: 4, minWidth: 0 }}>
+                {terms.inbounds.map((tag) => (
+                  <span
+                    key={tag}
+                    style={{
+                      maxWidth: '100%',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      fontSize: 11,
+                      lineHeight: '18px',
+                      padding: '0 7px',
+                      borderRadius: 6,
+                      color: token.colorTextSecondary,
+                      background: token.colorFillSecondary,
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </span>
+
+              <Tooltip
+                title={
+                  <>
+                    {t('nodes.list.here', {
+                      up: fmtBytes(share.uplink_total),
+                      down: fmtBytes(share.downlink_total),
+                    })}
+                    {terms.limit != null && (
+                      <>
+                        <br />
+                        {t('nodes.list.limitEverywhere')}
+                      </>
+                    )}
+                  </>
+                }
+              >
+                <span
+                  style={{
+                    minWidth: 0,
+                    // As tall as a cell with the bar either way, so every row
+                    // is the same height.
+                    minHeight: 27,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {/* Only a limit has a bar: an empty one would read as 0% of something. */}
+                  {terms.limit != null && (
+                    <div
+                      style={{
+                        height: 4,
+                        borderRadius: 2,
+                        overflow: 'hidden',
+                        background: token.colorFillSecondary,
+                        marginBottom: 4,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${pct}%`,
+                          height: '100%',
+                          borderRadius: 2,
+                          background: fill,
+                          transition: 'width 0.3s',
+                        }}
+                      />
+                    </div>
+                  )}
+                  <span style={{ ...muted, whiteSpace: 'nowrap' }}>
+                    {terms.limit != null
+                      ? `${fmtBytes(total)} / ${fmtBytes(terms.limit)}`
+                      : `${fmtBytes(here)} · ${t('nodes.list.noLimit')}`}
+                  </span>
+                </span>
+              </Tooltip>
+
+              <span>
+                {terms.off ? (
+                  offPill(terms.off)
+                ) : expires ? (
+                  <Tooltip title={expires.format('DD.MM.YYYY HH:mm')}>
+                    <span
+                      style={{
+                        color:
+                          left != null && left < EXPIRY_WARN_MS ? token.colorWarningText : undefined,
+                      }}
+                    >
+                      {expires.format(expires.year() === dayjs().year() ? 'DD.MM' : 'DD.MM.YY')}
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <span style={{ color: token.colorTextTertiary }}>—</span>
+                )}
+              </span>
+
+              <span style={{ whiteSpace: 'nowrap', color: moving ? TRAFFIC_LIVE : token.colorTextTertiary }}>
+                {moving ? (
+                  <>
+                    {share.uplink_bps > 0 && `↑ ${fmtBytes(share.uplink_bps)}/s`}
+                    {share.uplink_bps > 0 && share.downlink_bps > 0 && '  '}
+                    {share.downlink_bps > 0 && `↓ ${fmtBytes(share.downlink_bps)}/s`}
+                  </>
+                ) : (
+                  '—'
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

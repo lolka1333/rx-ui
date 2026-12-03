@@ -38,7 +38,11 @@ export type NodeInfo = {
 /**
  * Absent on panels older than this field.
  */
-panel_version: string | null, xray_running: boolean, xray_version: string | null, cpu_percent: number, memory_used_bytes: number, memory_total_bytes: number, uptime_seconds: number, inbounds_total: number, inbounds_enabled: number, };
+panel_version: string | null, xray_running: boolean, xray_version: string | null, cpu_percent: number, memory_used_bytes: number, memory_total_bytes: number, 
+/**
+ * The disk the node's panel runs from. Both zero when it could not tell.
+ */
+disk_used_bytes: number, disk_total_bytes: number, uptime_seconds: number, inbounds_total: number, inbounds_enabled: number, };
 
 /**
  * Whether a key is out. The key itself is never readable again.

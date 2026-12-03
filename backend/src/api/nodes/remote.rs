@@ -483,7 +483,8 @@ async fn forward_to_node(
 /// `/api/nodes/{id}/api/{*path}`: the node's own API, called with its key —
 /// what the node answers comes back as it is, ids and all. For screens here
 /// that set something up on a node as a whole (a reverse pair: a client and a
-/// rule on one side, an outbound on the other, xray restarted on both).
+/// rule on one side, an outbound on the other, xray restarted on both), and
+/// for the node's xray itself: its version, a restart.
 pub async fn passthrough(
     _user: AuthUser,
     State(state): State<AppState>,
@@ -529,6 +530,9 @@ async fn relay(
         .map_err(|e| AppError::Internal(anyhow::anyhow!("http client: {e}")))?
         .request(method, format!("{}/api{path}{query}", node.url))
         .bearer_auth(&node.api_key);
+    if path == "/xray/install" {
+        request = request.timeout(super::INSTALL_TIMEOUT);
+    }
     if !body.is_empty() {
         request = request
             .header(header::CONTENT_TYPE, "application/json")

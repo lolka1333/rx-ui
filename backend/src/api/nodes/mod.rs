@@ -48,6 +48,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// rows, an xray restart on the node. Connecting is still bounded by
 /// [`PROBE_TIMEOUT`], so a dead node fails as fast as on a list.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
+/// An xray install on the node: the node downloads the release from GitHub
+/// (some 30 MB) before it answers, which on a slow route takes minutes.
+const INSTALL_TIMEOUT: Duration = Duration::from_mins(5);
 const NAME_MAX: usize = 64;
 
 pub fn routes() -> Router<AppState> {
@@ -125,6 +128,11 @@ pub struct NodeInfo {
     pub memory_used_bytes: u64,
     #[ts(type = "number")]
     pub memory_total_bytes: u64,
+    /// The disk the node's panel runs from. Both zero when it could not tell.
+    #[ts(type = "number")]
+    pub disk_used_bytes: u64,
+    #[ts(type = "number")]
+    pub disk_total_bytes: u64,
     #[ts(type = "number")]
     pub uptime_seconds: u64,
     pub inbounds_total: u32,
@@ -600,6 +608,8 @@ fn info_from(v: &Value) -> Option<NodeInfo> {
             .unwrap_or(0.0) as f32,
         memory_used_bytes: u64_of(system, "memory_used_bytes"),
         memory_total_bytes: u64_of(system, "memory_total_bytes"),
+        disk_used_bytes: u64_of(system, "disk_used_bytes"),
+        disk_total_bytes: u64_of(system, "disk_total_bytes"),
         uptime_seconds: u64_of(system, "uptime_seconds"),
         inbounds_total: u32::try_from(u64_of(v, "inbounds_total")).unwrap_or(u32::MAX),
         inbounds_enabled: u32::try_from(u64_of(v, "inbounds_enabled")).unwrap_or(u32::MAX),
@@ -664,7 +674,10 @@ mod tests {
     #[test]
     fn a_dashboard_reads_leniently() {
         let full = serde_json::json!({
-            "system": { "cpu_percent": 12.5, "memory_used_bytes": 100, "memory_total_bytes": 400, "uptime_seconds": 60 },
+            "system": {
+                "cpu_percent": 12.5, "memory_used_bytes": 100, "memory_total_bytes": 400,
+                "disk_used_bytes": 30, "disk_total_bytes": 90, "uptime_seconds": 60
+            },
             "xray": { "running": true, "version": "26.11.9" },
             "inbounds_total": 3, "inbounds_enabled": 2, "panel_version": "0.1.1"
         });
@@ -673,6 +686,7 @@ mod tests {
         assert_eq!(info.xray_version.as_deref(), Some("26.11.9"));
         assert_eq!((info.inbounds_total, info.inbounds_enabled), (3, 2));
         assert_eq!(info.panel_version.as_deref(), Some("0.1.1"));
+        assert_eq!((info.disk_used_bytes, info.disk_total_bytes), (30, 90));
         // An older panel: no version field, and that is not an error.
         let old = serde_json::json!({ "system": {}, "xray": { "running": false } });
         assert_eq!(info_from(&old).unwrap().panel_version, None);

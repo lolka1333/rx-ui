@@ -19,13 +19,22 @@ import { apiErrorMessage } from '@/api/errors';
 import { GeofilesPanel } from '@/components/GeofilesPanel';
 import { useLoadState } from '@/api/loadState';
 import { LoadError } from '@/components/LoadState';
+import { compareXrayTags, MIN_XRAY_TAG } from '@/lib/xrayVersion';
 import type { XrayRelease } from '@/api/types';
 
 interface Props {
   open: boolean;
   onClose: () => void;
   currentVersion: string | null;
+  /** Install on this node instead, through its API. The release list is the
+   *  node's too: which archive fits depends on the platform it runs on. No
+   *  geofiles here — those are the node's own settings. */
+  node?: { id: string; name: string };
 }
+
+/** The node answers once it has downloaded the release; the backend gives it
+ *  five minutes, this a little longer. */
+const NODE_INSTALL_TIMEOUT = 5.5 * 60_000;
 
 function fmtSize(bytes: number | null | undefined): string {
   if (!bytes) return '';
@@ -57,8 +66,13 @@ function fmtAgo(iso: string | null | undefined, locale: string): string {
   return rtf.format(diffSec, 'second');
 }
 
-export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
+export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props) {
   const { t, i18n } = useTranslation();
+  const forNode = node !== undefined;
+  const base = node ? `/nodes/${node.id}/api` : '';
+  // A node's binary came from wherever it was last installed from — kept per
+  // node, so one node on a fork does not mark this panel's as one.
+  const installedSrcKey = node ? `xray-installed-src:${node.id}` : 'xray-installed-src';
   const { message } = App.useApp();
   const qc = useQueryClient();
   const screens = Grid.useBreakpoint();
@@ -78,7 +92,7 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
   // link). Lets install disable only for the version installed FROM THIS source
   // — a same-tag build from a different source (custom fork) stays installable.
   const [installedSrc, setInstalledSrc] = useState(
-    () => localStorage.getItem('xray-installed-src') ?? 'official',
+    () => localStorage.getItem(installedSrcKey) ?? 'official',
   );
   // True only when the picker is showing the same source the running binary was
   // installed from — so a tag match means "this exact build is installed" (not
@@ -88,14 +102,20 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
   const releasesQ = useQuery<XrayRelease[]>({
     // Key by source so official and an empty custom link don't share a cache
     // entry (both have repo=""); switching sources then shows the right list.
-    queryKey: ['xray-releases', source === 'official' ? 'official' : repo],
+    queryKey: [
+      'xray-releases',
+      ...(node ? ['node', node.id] : []),
+      source === 'official' ? 'official' : repo,
+    ],
     // Limit to the 6 most recent releases — older versions are rarely the
     // pick, and a shorter list keeps the mobile modal from looking like
     // a wall of releases.
     queryFn: async () =>
       (
-        await apiClient.get<XrayRelease[]>('/xray/releases', {
+        await apiClient.get<XrayRelease[]>(`${base}/xray/releases`, {
           params: { limit: 6, ...(repo ? { repo } : {}) },
+          // Through the node: its own answer waits on GitHub too.
+          ...(node ? { timeout: 30_000 } : {}),
         })
       ).data,
     // Don't fire for the link source until there's actually a link typed.
@@ -125,9 +145,22 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
     // Deliberate open-triggered seeding of the version picker, not a render
     // cascade — runs once per open while nothing is selected. Only pre-select
     // the running version when the picker shows the source it was installed from.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (open && installedHere && currentVersion && !selected) setSelected(currentVersion);
-  }, [open, installedHere, currentVersion, selected]);
+    if (!open || selected) return;
+    // A node opens on the newest stable release above what it runs — what its
+    // "↑" mark on the Nodes page offered — so it waits for the list.
+    if (forNode) {
+      if (!releases) return;
+      const newer = releases.find(
+        (r) => r.asset_url && !r.prerelease && (compareXrayTags(r.tag, currentVersion) ?? 0) > 0,
+      );
+      if (newer) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setSelected(newer.tag);
+        return;
+      }
+    }
+    if (installedHere && currentVersion) setSelected(currentVersion);
+  }, [open, forNode, releases, installedHere, currentVersion, selected]);
 
   // Persist the source choice + custom link so they survive a reload. An effect
   // (not the change handlers) guarantees it fires for every state update.
@@ -143,19 +176,24 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
     // mid-download while the backend keeps working.
     mutationFn: async (vars: { tag: string; repo: string }) =>
       apiClient.post(
-        '/xray/install',
+        `${base}/xray/install`,
         { tag: vars.tag, ...(vars.repo ? { repo: vars.repo } : {}) },
-        { timeout: 5 * 60_000 },
+        { timeout: node ? NODE_INSTALL_TIMEOUT : 5 * 60_000 },
       ),
     onSuccess: (_d, vars) => {
       // Source is pinned in the mutation variables (captured at mutate time),
       // so flipping the picker during the 30-60s install can't record the
       // wrong installed source. Empty repo ≡ official.
       const src = vars.repo || 'official';
-      localStorage.setItem('xray-installed-src', src);
+      localStorage.setItem(installedSrcKey, src);
       setInstalledSrc(src);
-      qc.invalidateQueries({ queryKey: ['dashboard-overview'] });
-      message.success(t('xrayUpdates.installed', { tag: vars.tag }));
+      if (node) {
+        void qc.invalidateQueries({ queryKey: ['nodes'] });
+        message.success(t('nodes.xray.installed', { tag: vars.tag, name: node.name }));
+      } else {
+        void qc.invalidateQueries({ queryKey: ['dashboard-overview'] });
+        message.success(t('xrayUpdates.installed', { tag: vars.tag }));
+      }
       onClose();
     },
     onError: (err: unknown) => {
@@ -167,12 +205,41 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
     selected !== null &&
     // The version installed from the current source isn't re-installable; a
     // same-tag build from a different source (custom fork over official) is.
-    !(installedHere && selected === currentVersion) &&
+    // On a node it is: a reinstall is the one repair there is from here, and
+    // what was installed from where is only this browser's guess.
+    (forNode || !(installedHere && selected === currentVersion)) &&
     releases?.some((r) => r.tag === selected && r.asset_url);
 
   const onInstall = () => {
     if (selected) install.mutate({ tag: selected, repo });
   };
+
+  // On a node the button and the note say what the pick does to what it runs.
+  const step = !node || !selected ? null : compareXrayTags(selected, currentVersion);
+  const okText = !node
+    ? t('common.install')
+    : selected === currentVersion
+      ? t('nodes.xray.reinstall')
+      : step === null || !selected
+        ? t('common.install')
+        : step > 0
+          ? t('nodes.xray.update', { tag: selected })
+          : t('nodes.xray.rollback', { tag: selected });
+  const nodeNote = !node || !selected ? null : selected === currentVersion ? (
+    <Alert type="success" showIcon title={t('nodes.xray.noteSame')} />
+  ) : step === null ? (
+    <Alert type="warning" showIcon title={t('xrayUpdates.warning')} />
+  ) : step > 0 ? (
+    <Alert type="info" showIcon title={t('nodes.xray.noteUpdate', { name: node.name })} />
+  ) : (compareXrayTags(selected, MIN_XRAY_TAG) ?? 0) < 0 ? (
+    <Alert type="error" showIcon title={t('nodes.xray.noteTooOld', { tag: selected, min: MIN_XRAY_TAG })} />
+  ) : (
+    <Alert
+      type="warning"
+      showIcon
+      title={t('nodes.xray.noteRollback', { tag: selected, current: currentVersion })}
+    />
+  );
 
   // Custom footer so we can stack buttons full-width on phones (taller, easier
   // to tap; the default antd footer right-aligns small buttons).
@@ -186,7 +253,7 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
         disabled={!installable}
         onClick={onInstall}
       >
-        {t('common.install')}
+        {okText}
       </Button>
       <Button block size="large" onClick={onClose}>
         {t('common.close')}
@@ -207,13 +274,98 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
     ? selected
     : (releases?.find((r) => r.asset_url)?.tag ?? null);
 
+  const xraySection = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Segmented<'official' | 'link'>
+        block
+        value={source}
+        onChange={(v) => setSource(v)}
+        options={[
+          { label: t('xrayUpdates.sourceOfficial'), value: 'official' },
+          { label: t('xrayUpdates.sourceLink'), value: 'link' },
+        ]}
+      />
+      {source === 'link' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <Input
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+            placeholder={t('xrayUpdates.linkPlaceholder')}
+            prefix={<LinkOutlined />}
+            allowClear
+          />
+          <Typography.Text type="warning" style={{ fontSize: 12 }}>
+            {t('xrayUpdates.linkTrust')}
+          </Typography.Text>
+        </div>
+      )}
+      {/* A node says what the pick does under the list, next to the button. */}
+      {!node && <Alert type="warning" showIcon title={t('xrayUpdates.warning')} />}
+      {/* Was gated on `source === 'link'`, which meant the default
+          (official) source had no failure surface at all: a 502 left
+          a modal with a warning strip and a dead grey area. The state
+          self-gates, so an idle query — link source with nothing typed
+          yet — still renders nothing. */}
+      <LoadError state={state} fallback={t('xrayUpdates.linkError')} />
+      {isLoading && <ReleaseSkeletonList />}
+      {!isLoading && releases && (
+        <div
+          role="radiogroup"
+          aria-label={t('xrayUpdates.title')}
+          // The rows are hand-rolled radios, so the group supplies
+          // the ARIA keyboard contract itself: arrows move between
+          // installable rows and select follows focus.
+          onKeyDown={(e) => {
+            const dir =
+              e.key === 'ArrowDown' || e.key === 'ArrowRight'
+                ? 1
+                : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
+                  ? -1
+                  : 0;
+            if (!dir) return;
+            e.preventDefault();
+            const radios = [
+              ...e.currentTarget.querySelectorAll<HTMLElement>(
+                '[role="radio"]:not([aria-disabled="true"])',
+              ),
+            ];
+            if (!radios.length) return;
+            const at = radios.indexOf(e.target as HTMLElement);
+            const next =
+              at === -1
+                ? radios[dir > 0 ? 0 : radios.length - 1]
+                : radios[(at + dir + radios.length) % radios.length];
+            next.focus();
+            next.click();
+          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}
+        >
+          {releases.map((r, idx) => (
+            <ReleaseRow
+              key={r.tag}
+              release={r}
+              isCurrent={installedHere && r.tag === currentVersion}
+              isLatest={idx === 0 && !(installedHere && r.tag === currentVersion)}
+              isSelected={r.tag === selected}
+              isTabStop={r.tag === tabStopTag}
+              onSelect={() => r.asset_url && setSelected(r.tag)}
+              published={fmtAgo(r.published_at, i18n.language)}
+              labels={rowLabels}
+            />
+          ))}
+        </div>
+      )}
+      {!isLoading && releases && nodeNote}
+    </div>
+  );
+
   return (
     <Modal
       open={open}
-      title={t('xrayUpdates.title')}
+      title={node ? t('nodes.xray.title', { name: node.name }) : t('xrayUpdates.title')}
       onCancel={onClose}
       onOk={onInstall}
-      okText={t('common.install')}
+      okText={okText}
       okButtonProps={{ disabled: !installable, loading: install.isPending }}
       cancelText={t('common.close')}
       width={isMobile ? '100%' : 560}
@@ -244,115 +396,37 @@ export function XrayUpdatesModal({ open, onClose, currentVersion }: Props) {
       wrapClassName={isMobile ? 'app-modal-fullscreen' : undefined}
       footer={footer}
     >
-      {/* Xray + Geofiles are both collapsible; Xray is open by default. */}
-      <Collapse
-        defaultActiveKey={['xray']}
-        ghost
-        className="app-updates-collapse"
-        items={[
-          {
-            key: 'xray',
-            label: (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 500 }}>
-                <ToolOutlined />
-                Xray
-              </span>
-            ),
-            children: (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <Segmented<'official' | 'link'>
-                  block
-                  value={source}
-                  onChange={(v) => setSource(v)}
-                  options={[
-                    { label: t('xrayUpdates.sourceOfficial'), value: 'official' },
-                    { label: t('xrayUpdates.sourceLink'), value: 'link' },
-                  ]}
-                />
-                {source === 'link' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <Input
-                      value={link}
-                      onChange={(e) => setLink(e.target.value)}
-                      placeholder={t('xrayUpdates.linkPlaceholder')}
-                      prefix={<LinkOutlined />}
-                      allowClear
-                    />
-                    <Typography.Text type="warning" style={{ fontSize: 12 }}>
-                      {t('xrayUpdates.linkTrust')}
-                    </Typography.Text>
-                  </div>
-                )}
-                <Alert type="warning" showIcon title={t('xrayUpdates.warning')} />
-                {/* Was gated on `source === 'link'`, which meant the default
-                    (official) source had no failure surface at all: a 502 left
-                    a modal with a warning strip and a dead grey area. The state
-                    self-gates, so an idle query — link source with nothing typed
-                    yet — still renders nothing. */}
-                <LoadError state={state} fallback={t('xrayUpdates.linkError')} />
-                {isLoading && <ReleaseSkeletonList />}
-                {!isLoading && releases && (
-                  <div
-                    role="radiogroup"
-                    aria-label={t('xrayUpdates.title')}
-                    // The rows are hand-rolled radios, so the group supplies
-                    // the ARIA keyboard contract itself: arrows move between
-                    // installable rows and select follows focus.
-                    onKeyDown={(e) => {
-                      const dir =
-                        e.key === 'ArrowDown' || e.key === 'ArrowRight'
-                          ? 1
-                          : e.key === 'ArrowUp' || e.key === 'ArrowLeft'
-                            ? -1
-                            : 0;
-                      if (!dir) return;
-                      e.preventDefault();
-                      const radios = [
-                        ...e.currentTarget.querySelectorAll<HTMLElement>(
-                          '[role="radio"]:not([aria-disabled="true"])',
-                        ),
-                      ];
-                      if (!radios.length) return;
-                      const at = radios.indexOf(e.target as HTMLElement);
-                      const next =
-                        at === -1
-                          ? radios[dir > 0 ? 0 : radios.length - 1]
-                          : radios[(at + dir + radios.length) % radios.length];
-                      next.focus();
-                      next.click();
-                    }}
-                    style={{ display: 'flex', flexDirection: 'column', gap: 8, width: '100%' }}
-                  >
-                    {releases.map((r, idx) => (
-                      <ReleaseRow
-                        key={r.tag}
-                        release={r}
-                        isCurrent={installedHere && r.tag === currentVersion}
-                        isLatest={idx === 0 && !(installedHere && r.tag === currentVersion)}
-                        isSelected={r.tag === selected}
-                        isTabStop={r.tag === tabStopTag}
-                        onSelect={() => r.asset_url && setSelected(r.tag)}
-                        published={fmtAgo(r.published_at, i18n.language)}
-                        labels={rowLabels}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            ),
-          },
-          {
-            key: 'geofiles',
-            label: (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 500 }}>
-                <GlobalOutlined />
-                Geofiles
-              </span>
-            ),
-            children: <GeofilesPanel />,
-          },
-        ]}
-      />
+      {/* Xray + Geofiles are both collapsible; Xray is open by default. A
+          node has only the one section, so no collapse around it. */}
+      {node ? xraySection : (
+        <Collapse
+          defaultActiveKey={['xray']}
+          ghost
+          className="app-updates-collapse"
+          items={[
+            {
+              key: 'xray',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 500 }}>
+                  <ToolOutlined />
+                  Xray
+                </span>
+              ),
+              children: xraySection,
+            },
+            {
+              key: 'geofiles',
+              label: (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, fontWeight: 500 }}>
+                  <GlobalOutlined />
+                  Geofiles
+                </span>
+              ),
+              children: <GeofilesPanel />,
+            },
+          ]}
+        />
+      )}
       <style>{`
         /* Subtle "section" feel for the collapse panels — ghost mode by itself
            looked like floating plain text. Round the row, give it a background

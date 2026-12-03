@@ -1,0 +1,154 @@
+/* Nodes page: the row's expand toggle — a bare plus, without the ring antd
+   draws around its own. Opening spins it half a turn while its upright bar
+   lies down, so it lands as a minus; closing plays that back. */
+.app-node-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+.app-node-expand:hover {
+  color: var(--text);
+}
+.app-node-expand:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+.app-node-expand-glyph {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.app-node-expand-glyph::before,
+.app-node-expand-glyph::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 12px;
+  height: 1.5px;
+  margin-top: -0.75px;
+  border-radius: 1px;
+  background: currentColor;
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.app-node-expand-glyph::after {
+  transform: rotate(90deg);
+}
+.app-node-expand[aria-expanded='true'] .app-node-expand-glyph {
+  transform: rotate(180deg);
+}
+.app-node-expand[aria-expanded='true'] .app-node-expand-glyph::after {
+  transform: rotate(0deg);
+}
+
+/* A node's clients under its row. The cell's own padding is taken off (the
+   list carries it), so the block can fold to nothing: it grows from a zero
+   row as it opens and shrinks back into one before it closes. antd shows the
+   row again with `display` on every open, which replays these. The selector
+   outweighs antd's size variants (`.ant-table.ant-table-small …`). */
+.ant-table-wrapper .ant-table .ant-table-tbody > tr.app-node-clients-row > td.ant-table-cell {
+  padding: 0;
+}
+.app-node-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: node-reveal-open 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.app-node-reveal.is-folding {
+  /* FOLD_MS in pages/Nodes.tsx waits this long before the row goes. */
+  animation: node-reveal-fold 0.18s ease-in forwards;
+}
+.app-node-reveal-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+@keyframes node-reveal-open {
+  from {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  to {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+}
+@keyframes node-reveal-fold {
+  from {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  to {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+/* Each client drops in a beat after the one before it. */
+.app-node-client {
+  animation: node-client-in 0.26s ease both;
+  animation-delay: calc(var(--i, 0) * 22ms + 60ms);
+}
+@keyframes node-client-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-node-expand-glyph,
+  .app-node-expand-glyph::before,
+  .app-node-expand-glyph::after {
+    transition: none;
+  }
+  .app-node-reveal,
+  .app-node-reveal.is-folding,
+  .app-node-client {
+    animation: none;
+  }
+}
+
+/* Nodes page: the mark under a node's xray version when a newer stable one is
+   out. The sidebar's version chip in indigo, and a button — it opens the
+   node's version dialog with that release picked. antd's own primary text
+   colour is too dark to read on the dark tint, hence the fixed pair here. */
+.app-node-update {
+  margin-top: 3px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 17px;
+  color: #c9caf7;
+  background: rgba(99, 102, 241, 0.16);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.app-node-update:hover {
+  background: rgba(99, 102, 241, 0.28);
+}
+.app-node-update:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+[data-theme='light'] .app-node-update {
+  color: #4f46e5;
+  background: rgba(99, 102, 241, 0.1);
+}
+[data-theme='light'] .app-node-update:hover {
+  background: rgba(99, 102, 241, 0.18);
+}
