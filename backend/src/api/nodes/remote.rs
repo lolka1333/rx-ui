@@ -16,8 +16,8 @@
 //! user's whole attachment set — is split by the clients handler, local ids
 //! there and the node ids through [`assign`].
 //!
-//! What is the node's as a whole rather than one client's (its outbounds,
-//! routing, xray) is reached through [`passthrough`]: the node's own API as it
+//! What is the node's as a whole rather than one client's (its inbounds,
+//! outbounds, routing, xray) is reached through [`passthrough`]: the node's own API as it
 //! is, for screens here that set something up on both servers at once.
 
 use super::terms::Terms;
@@ -317,7 +317,9 @@ fn list_of(v: Value) -> Vec<Value> {
 }
 
 /// `GET /api/nodes/inbounds`: every node's inbounds, ids composite, the tag
-/// naming the node so a picker can tell `vless` here from `vless` there.
+/// naming the node so a picker can tell `vless` here from `vless` there. The
+/// tag as the node has it rides along (`tag_on_node`), for the Inbounds page:
+/// it edits a node's inbound through the node's own API, raw id and tag.
 pub async fn inbounds(_user: AuthUser, State(state): State<AppState>) -> Json<Vec<Value>> {
     let mut out = Vec::new();
     for (node_id, c) in state.node_directory.read().await.iter() {
@@ -348,6 +350,7 @@ fn present_inbound(node_id: &str, node_name: &str, mut ib: Value) -> Value {
             .unwrap_or("")
             .to_owned();
         o.insert("tag".into(), format!("{tag} · {node_name}").into());
+        o.insert("tag_on_node".into(), tag.into());
         o.insert("node_id".into(), node_id.into());
         o.insert("node_name".into(), node_name.into());
     }
@@ -483,8 +486,9 @@ async fn forward_to_node(
 /// `/api/nodes/{id}/api/{*path}`: the node's own API, called with its key —
 /// what the node answers comes back as it is, ids and all. For screens here
 /// that set something up on a node as a whole (a reverse pair: a client and a
-/// rule on one side, an outbound on the other, xray restarted on both), and
-/// for the node's xray itself: its version, a restart.
+/// rule on one side, an outbound on the other, xray restarted on both), for
+/// the node's inbounds on the Inbounds page, and for the node's xray itself:
+/// its version, a restart.
 pub async fn passthrough(
     _user: AuthUser,
     State(state): State<AppState>,
@@ -887,6 +891,7 @@ mod tests {
         let ib = present_inbound("n", "DE", serde_json::json!({ "id": "i1", "tag": "vless" }));
         assert_eq!(ib["id"], "node:n:i1");
         assert_eq!(ib["tag"], "vless · DE");
+        assert_eq!(ib["tag_on_node"], "vless");
         assert_eq!(ib["node_name"], "DE");
     }
 

@@ -1,6 +1,10 @@
 //! Inbounds page — the table of configured inbounds plus the create/edit
 //! modal. The form-side logic lives in `./InboundForm`; this file owns
 //! the table, the modal shell, and the per-row toggle/delete mutations.
+//!
+//! The nodes' inbounds are listed beside this panel's own, and made, edited
+//! and deleted from here the same way: each call goes to the node's own API
+//! through this panel (`/nodes/<id>/api/…`), with the node's own id and tag.
 
 import {
   App,
@@ -9,21 +13,25 @@ import {
   Grid,
   Modal,
   Popconfirm,
+  Segmented,
+  Select,
   Space,
   Switch,
   Table,
   Tag,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
 import {
   CloudOutlined,
+  ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
   TeamOutlined,
 } from '@ant-design/icons';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
@@ -31,8 +39,9 @@ import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
 import { useClientsFilter } from '@/stores/clientsFilter';
+import { ALL_SERVERS, THIS_SERVER, useInboundsFilter } from '@/stores/inboundsFilter';
 import { useNav } from '@/stores/nav';
-import type { Client, Inbound, InboundTraffic } from '@/api/types';
+import type { Client, Inbound, InboundTraffic, NodeView } from '@/api/types';
 import { TrafficCell } from '@/components/TrafficCell';
 import { fmtBytes } from '@/lib/format';
 import { InboundForm } from './InboundForm';
@@ -47,6 +56,20 @@ interface InboundRowTraffic {
   live: boolean;
 }
 
+/** A node's inbound as `/nodes/inbounds` lists it: the id composite
+ *  (`node:<node>:<id>`), the tag naming the node, the node's own tag beside. */
+type ListedNodeInbound = Inbound & { node_id: string; node_name: string; tag_on_node: string };
+
+/** A row of the table: this panel's inbound as it is, or a node's with the id
+ *  and tag the node itself knows it by (what its API takes) and the node.
+ *  `key` is unique across servers: the id here, the composite id there — what
+ *  client rows name their inbound by. */
+type Row = Inbound & { key: string; node?: { id: string; name: string } };
+
+/** Where a row's own calls go. */
+const apiBase = (row: { node?: { id: string } } | null) =>
+  row?.node ? `/nodes/${row.node.id}/api` : '';
+
 export function Inbounds() {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -59,7 +82,9 @@ export function Inbounds() {
   const { token } = theme.useToken();
   const isMobile = !screens.md;
   const [editOpen, setEditOpen] = useState(false);
-  const [editing, setEditing] = useState<Inbound | null>(null);
+  const [editing, setEditing] = useState<Row | null>(null);
+  /** Where a new inbound is made: this panel, or a node (its id). */
+  const [createOn, setCreateOn] = useState<string>(THIS_SERVER);
   const [form] = Form.useForm<FormValues>();
 
   const inboundsQ = useQuery<Inbound[]>({
@@ -71,6 +96,70 @@ export function Inbounds() {
   // `trafficByInbound` (and the client-count map) depend on it, and a fresh
   // array each render would defeat their memoisation.
   const inbounds = useMemo(() => data ?? [], [data]);
+
+  // The nodes' inbounds as the poller last read them (and re-read after every
+  // change made through here). Same cache as the Clients page's picker.
+  const nodeInboundsQ = useQuery<ListedNodeInbound[]>({
+    queryKey: ['nodes-inbounds'],
+    queryFn: async () => (await apiClient.get<ListedNodeInbound[]>('/nodes/inbounds')).data,
+    refetchInterval: isActive ? 15_000 : false,
+  });
+  // The nodes themselves: a node with no inbounds yet is still one to make
+  // one on, and one that is down is no place to.
+  const nodesQ = useQuery<NodeView[]>({
+    queryKey: ['nodes'],
+    queryFn: async () => (await apiClient.get<NodeView[]>('/nodes')).data,
+    enabled: isActive,
+    staleTime: 30_000,
+  });
+  const nodes = useMemo(() => nodesQ.data ?? [], [nodesQ.data]);
+  const nodeOnline = useCallback(
+    (id: string) => {
+      const n = nodes.find((x) => x.id === id);
+      return n ? n.status.state === 'online' : undefined;
+    },
+    [nodes],
+  );
+
+  // This panel's first, then each node's under its name.
+  const rows = useMemo((): Row[] => {
+    const remote = (nodeInboundsQ.data ?? []).map(
+      ({ node_id, node_name, tag_on_node, ...ib }): Row => ({
+        ...ib,
+        key: ib.id,
+        id: ib.id.slice(`node:${node_id}:`.length),
+        tag: tag_on_node,
+        node: { id: node_id, name: node_name },
+      }),
+    );
+    remote.sort(
+      (a, b) =>
+        (a.node?.name ?? '').localeCompare(b.node?.name ?? '') || a.tag.localeCompare(b.tag),
+    );
+    return [...inbounds.map((ib): Row => ({ ...ib, key: ib.id })), ...remote];
+  }, [inbounds, nodeInboundsQ.data]);
+
+  // Whose inbounds are shown. The choice is offered once there is a node; one
+  // removed meanwhile falls back to all.
+  const serverFilter = useInboundsFilter((s) => s.server);
+  const setServerFilter = useInboundsFilter((s) => s.setServer);
+  const servers = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const n of nodes) m.set(n.id, n.name);
+    for (const r of rows) if (r.node && !m.has(r.node.id)) m.set(r.node.id, r.node.name);
+    return [...m].map(([id, name]) => ({ id, name }));
+  }, [nodes, rows]);
+  const server =
+    serverFilter === THIS_SERVER || servers.some((s) => s.id === serverFilter)
+      ? serverFilter
+      : ALL_SERVERS;
+  const visible = useMemo(
+    () =>
+      server === ALL_SERVERS
+        ? rows
+        : rows.filter((r) => (server === THIS_SERVER ? !r.node : r.node?.id === server)),
+    [rows, server],
+  );
 
   // Lightweight cross-inbound client count for the "Клиенты" column. One
   // query that returns every client (no filter), grouped in-memory by
@@ -101,6 +190,27 @@ export function Inbounds() {
   });
   const { data: inboundStats = {} } = statsQ;
 
+  // Each node's per-inbound counters, from the node itself (keyed by its own
+  // tags). Not part of the page's load state: a node that does not answer
+  // leaves its rows at "—", nothing else.
+  const nodeIdsWithRows = useMemo(
+    () => [...new Set(rows.flatMap((r) => (r.node ? [r.node.id] : [])))],
+    [rows],
+  );
+  const nodeStats = useQueries({
+    queries: nodeIdsWithRows.map((id) => ({
+      queryKey: ['node-inbounds-stats', id],
+      queryFn: async () =>
+        (
+          await apiClient.get<Record<string, InboundTraffic>>(`/nodes/${id}/api/inbounds/stats`)
+        ).data,
+      enabled: isActive && nodeOnline(id) !== false,
+      refetchInterval: isActive ? 5_000 : (false as const),
+      staleTime: 4_000,
+      retry: false,
+    })),
+  });
+
   // Only the inbound list gates the page. The client count and the traffic poll
   // decorate it: losing either is worth a stale banner, but hiding every inbound
   // because a stats poll 5xx'd would be trading a wrong number for a blank page.
@@ -111,6 +221,7 @@ export function Inbounds() {
   // takes the live-blue overlay when bytes are moving through the inbound.
   const trafficByInbound = useMemo(() => {
     const m = new Map<string, InboundRowTraffic>();
+    // `inbounds` here are this panel's; the nodes' are added below.
     // Accurate per-inbound counters, mapped tag -> row. Only inbounds that have
     // moved bytes get a row (the poller inserts on non-zero delta), so a
     // never-used inbound stays absent here and renders "—". `live` rides on the
@@ -123,6 +234,11 @@ export function Inbounds() {
     }
     return m;
   }, [inbounds, inboundStats]);
+  const trafficOf = (r: Row): InboundRowTraffic | undefined => {
+    if (!r.node) return trafficByInbound.get(r.id);
+    const s = nodeStats[nodeIdsWithRows.indexOf(r.node.id)]?.data?.[r.tag];
+    return s && { up: s.uplink, down: s.downlink, live: s.live };
+  };
 
   // Wired to the Clients page navigation when the operator clicks the
   // "N клиентов" badge. Filter store carries the inbound_id across the
@@ -131,17 +247,19 @@ export function Inbounds() {
   const setCurrentPage = useNav((s) => s.setCurrent);
 
   const toggle = useMutation({
-    mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) =>
-      apiClient.patch(`/inbounds/${id}`, { enabled }),
+    mutationFn: async ({ row, enabled }: { row: Row; enabled: boolean }) =>
+      apiClient.patch(`${apiBase(row)}/inbounds/${row.id}`, { enabled }),
     // Optimistic update — without it the Switch shows antd's `loading`
     // overlay (a prohibition icon ⊘) while the PATCH round-trips,
     // which looks like a denied/forbidden state. Mutate the cache
     // synchronously so the toggle flips in the UI immediately;
     // `onError` rolls it back if the backend rejected.
-    onMutate: ({ id, enabled }) => {
-      const snapshots = qc.getQueriesData<Inbound[]>({ queryKey: ['inbounds'] });
-      qc.setQueriesData<Inbound[]>({ queryKey: ['inbounds'] }, (old) =>
-        old?.map((i) => (i.id === id ? { ...i, enabled } : i)),
+    // A node's row sits in the nodes' list, under its composite id.
+    onMutate: ({ row, enabled }) => {
+      const queryKey = [row.node ? 'nodes-inbounds' : 'inbounds'];
+      const snapshots = qc.getQueriesData<Inbound[]>({ queryKey });
+      qc.setQueriesData<Inbound[]>({ queryKey }, (old) =>
+        old?.map((i) => (i.id === row.key ? { ...i, enabled } : i)),
       );
       return { snapshots };
     },
@@ -151,13 +269,16 @@ export function Inbounds() {
       }
       message.error(apiErrorMessage(err) ?? t('inbounds.saveError'));
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['inbounds'] }),
+    onSettled: (_data, _err, { row }) =>
+      qc.invalidateQueries({ queryKey: [row.node ? 'nodes-inbounds' : 'inbounds'] }),
   });
 
   const del = useMutation({
-    mutationFn: async (id: string) => apiClient.delete(`/inbounds/${id}`),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['inbounds'] });
+    mutationFn: async (row: Row) => apiClient.delete(`${apiBase(row)}/inbounds/${row.id}`),
+    onSuccess: (_data, row) => {
+      qc.invalidateQueries({ queryKey: [row.node ? 'nodes-inbounds' : 'inbounds'] });
+      // Its clients went with it.
+      qc.invalidateQueries({ queryKey: ['clients-global'] });
       message.success(t('inbounds.deleted'));
     },
     onError: (err: unknown) => {
@@ -170,12 +291,17 @@ export function Inbounds() {
       // The flat form values get projected through `formToCreate` /
       // `formToUpdate` so the backend sees the typed layer shape.
       if (editing) {
-        return apiClient.patch<Inbound>(`/inbounds/${editing.id}`, formToUpdate(values));
+        return apiClient.patch<Inbound>(
+          `${apiBase(editing)}/inbounds/${editing.id}`,
+          formToUpdate(values),
+        );
       }
-      return apiClient.post<Inbound>('/inbounds', formToCreate(values));
+      const on = createOn === THIS_SERVER ? null : { node: { id: createOn } };
+      return apiClient.post<Inbound>(`${apiBase(on)}/inbounds`, formToCreate(values));
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['inbounds'] });
+      const onNode = editing ? Boolean(editing.node) : createOn !== THIS_SERVER;
+      qc.invalidateQueries({ queryKey: [onNode ? 'nodes-inbounds' : 'inbounds'] });
       setEditOpen(false);
       setEditing(null);
       form.resetFields();
@@ -195,6 +321,11 @@ export function Inbounds() {
   const handleFinish = useCallback(() => {
     save.mutate(form.getFieldsValue(true) as FormValues);
   }, [save, form]);
+  // A key rotation answers with the inbound as its server has it: the row's
+  // place (which node, the key across servers) is kept.
+  const handleEditingChange = useCallback((next: Inbound) => {
+    setEditing((prev) => (prev ? { ...next, key: prev.key, node: prev.node } : null));
+  }, []);
 
   // The form's `initialValues` are read once on mount. To switch between
   // create-defaults and edit-record-values we re-mount the form via a `key`
@@ -205,11 +336,13 @@ export function Inbounds() {
 
   const openCreate = () => {
     setEditing(null);
+    // On the server the list is narrowed to, if it is one.
+    setCreateOn(server === ALL_SERVERS ? THIS_SERVER : server);
     setFormKey((k) => k + 1);
     setEditOpen(true);
   };
 
-  const openEdit = (record: Inbound) => {
+  const openEdit = (record: Row) => {
     setEditing(record);
     setFormKey((k) => k + 1);
     setEditOpen(true);
@@ -234,17 +367,33 @@ export function Inbounds() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'flex-end',
+          flexWrap: 'wrap',
+          gap: 12,
           marginBottom: 24,
         }}
       >
+        {servers.length > 0 && (
+          // A long row of nodes scrolls sideways rather than wrap the button.
+          <div style={{ marginRight: 'auto', maxWidth: '100%', overflowX: 'auto' }}>
+            <Segmented
+              value={server}
+              onChange={(v) => setServerFilter(String(v))}
+              options={[
+                { value: ALL_SERVERS, label: t('inbounds.allServers') },
+                { value: THIS_SERVER, label: t('inbounds.thisServer') },
+                ...servers.map((n) => ({ value: n.id, label: n.name })),
+              ]}
+            />
+          </div>
+        )}
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
           {t('inbounds.addInbound')}
         </Button>
       </div>
 
-      <Table<Inbound>
-        rowKey="id"
-        dataSource={inbounds}
+      <Table<Row>
+        rowKey="key"
+        dataSource={visible}
         pagination={false}
         scroll={{ x: 'max-content' }}
         size={isMobile ? 'small' : 'middle'}
@@ -257,14 +406,42 @@ export function Inbounds() {
               <Switch
                 size="small"
                 checked={r.enabled}
-                onChange={(v) => toggle.mutate({ id: r.id, enabled: v })}
+                onChange={(v) => toggle.mutate({ row: r, enabled: v })}
               />
             ),
           },
           {
             title: t('inbounds.tag'),
             dataIndex: 'tag',
-            render: (v: string) => <Typography.Text strong>{v}</Typography.Text>,
+            render: (v: string, r) => (
+              <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
+                <Typography.Text strong>{v}</Typography.Text>
+                {/* Whose it is, unless the list is narrowed to one server. */}
+                {r.node && server === ALL_SERVERS && (
+                  <Tooltip
+                    title={
+                      nodeOnline(r.node.id) === false
+                        ? t('inbounds.onNodeDown', { name: r.node.name })
+                        : t('inbounds.onNode', { name: r.node.name })
+                    }
+                  >
+                    <span
+                      style={{
+                        fontSize: 12,
+                        whiteSpace: 'nowrap',
+                        color:
+                          nodeOnline(r.node.id) === false
+                            ? token.colorWarningText
+                            : token.colorTextTertiary,
+                      }}
+                    >
+                      <ClusterOutlined style={{ marginRight: 4 }} />
+                      {r.node.name}
+                    </span>
+                  </Tooltip>
+                )}
+              </span>
+            ),
           },
           {
             title: t('inbounds.network'),
@@ -301,7 +478,7 @@ export function Inbounds() {
             key: 'traffic',
             width: 200,
             render: (_, r) => {
-              const tr = trafficByInbound.get(r.id);
+              const tr = trafficOf(r);
               if (!tr) {
                 return <Typography.Text type="secondary">—</Typography.Text>;
               }
@@ -322,13 +499,14 @@ export function Inbounds() {
             key: 'clients_count',
             width: 110,
             render: (_, r) => {
-              const count = clientCountByInbound.get(r.id) ?? 0;
+              // A node's client rows name their inbound by its composite id.
+              const count = clientCountByInbound.get(r.key) ?? 0;
               return (
                 <Tag
                   color={count > 0 ? 'geekblue' : 'default'}
                   style={{ cursor: 'pointer' }}
                   onClick={() => {
-                    setInboundIdFilter(r.id);
+                    setInboundIdFilter(r.key);
                     setCurrentPage('clients');
                   }}
                   title={t('inbounds.clientsColumnGoto')}
@@ -356,7 +534,7 @@ export function Inbounds() {
                   okType="danger"
                   okText={t('common.delete')}
                   cancelText={t('common.cancel')}
-                  onConfirm={() => del.mutate(r.id)}
+                  onConfirm={() => del.mutate(r)}
                 >
                   <Button type="text" danger size="small" icon={<DeleteOutlined />} />
                 </Popconfirm>
@@ -384,7 +562,11 @@ export function Inbounds() {
         destroyOnHidden
         open={editOpen}
         title={
-          editing ? t('inbounds.editTitle', { tag: editing.tag }) : t('inbounds.newTitle')
+          editing
+            ? t('inbounds.editTitle', {
+                tag: editing.node ? `${editing.tag} · ${editing.node.name}` : editing.tag,
+              })
+            : t('inbounds.newTitle')
         }
         onCancel={() => {
           setEditOpen(false);
@@ -418,12 +600,36 @@ export function Inbounds() {
         okText={t('common.save')}
         cancelText={t('common.cancel')}
       >
+        {/* Where a new one goes, once there is a node to put it on. Outside
+            the form: it picks the address, it is no part of the inbound. */}
+        {!editing && servers.length > 0 && (
+          <div style={{ marginTop: 8 }}>
+            <div style={{ marginBottom: 8 }}>{t('inbounds.server')}</div>
+            <Select
+              value={createOn}
+              onChange={setCreateOn}
+              style={{ width: '100%' }}
+              options={[
+                { value: THIS_SERVER, label: t('inbounds.thisServer') },
+                ...servers.map((n) => ({
+                  value: n.id,
+                  label:
+                    nodeOnline(n.id) === false
+                      ? `${n.name} — ${t('inbounds.nodeDown')}`
+                      : n.name,
+                  disabled: nodeOnline(n.id) === false,
+                })),
+              ]}
+            />
+          </div>
+        )}
         <InboundForm
           formKey={formKey}
           form={form}
           editing={editing}
           onFinish={handleFinish}
-          onEditingChange={setEditing}
+          onEditingChange={handleEditingChange}
+          apiBase={apiBase(editing)}
         />
       </Modal>
     </div>

@@ -38,10 +38,13 @@ interface InboundFormProps {
   editing: Inbound | null;
   onFinish: (values: FormValues) => void;
   /** Replace the parent's `editing` row after a rotate-reality-keypair
-   *  succeeds, so the freshly generated public key is re-seeded into the
-   *  form (RealityTab reads it via `Form.useWatch`) instead of the modal
-   *  keeping the pre-rotation value. */
+   *  succeeds, so it holds the inbound as it now is. The form's own key
+   *  fields are set by the rotation itself (see `rotate`). */
   onEditingChange: (next: Inbound) => void;
+  /** Where the edited inbound's own calls go: `''` for this panel's, the
+   *  node's API through this panel (`/nodes/<id>/api`) for a node's. The
+   *  key generators stay here: what they make is the same anywhere. */
+  apiBase?: string;
 }
 
 // Memoised: the Inbounds page re-renders every ~5s because the always-
@@ -58,6 +61,7 @@ export const InboundForm = memo(function InboundForm({
   editing,
   onFinish,
   onEditingChange,
+  apiBase = '',
 }: InboundFormProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -84,11 +88,19 @@ export const InboundForm = memo(function InboundForm({
   const rotate = useMutation({
     mutationFn: async (inboundId: string) =>
       (await apiClient.post<Inbound>(
-        `/inbounds/${inboundId}/rotate-reality-keypair`,
+        `${apiBase}/inbounds/${inboundId}/rotate-reality-keypair`,
       )).data,
     onSuccess: (updated) => {
       onEditingChange(updated);
-      qc.invalidateQueries({ queryKey: ['inbounds'] });
+      // A changed `initialValues` reaches no field that is already mounted:
+      // the form would keep the old pair, and a Save after the rotation would
+      // write it back. Only the pair is set, so other edits in the form stay.
+      const fresh = inboundToForm(updated);
+      form.setFieldsValue({
+        reality_private_key: fresh.reality_private_key,
+        reality_public_key: fresh.reality_public_key,
+      });
+      qc.invalidateQueries({ queryKey: [apiBase ? 'nodes-inbounds' : 'inbounds'] });
       message.success(t('inbounds.rotateKeypairDone'));
     },
     onError: (err: unknown) =>

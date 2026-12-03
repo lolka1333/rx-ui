@@ -25,6 +25,7 @@ import type { MenuProps } from 'antd';
 import {
   CheckOutlined,
   CloudDownloadOutlined,
+  CloudServerOutlined,
   ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
@@ -45,6 +46,7 @@ import { LoadError, LoadStale } from '@/components/LoadState';
 import { XrayUpdatesModal } from '@/components/XrayUpdatesModal';
 import { fmtBytes } from '@/lib/format';
 import { compareXrayTags } from '@/lib/xrayVersion';
+import { useInboundsFilter } from '@/stores/inboundsFilter';
 import { useNav } from '@/stores/nav';
 import type {
   Client,
@@ -108,6 +110,8 @@ export function Nodes() {
   }, []);
   // Pages stay mounted; a hidden one must not keep asking every node.
   const isActive = useNav((st) => st.current === 'nodes');
+  const goTo = useNav((st) => st.setCurrent);
+  const showInboundsOf = useInboundsFilter((st) => st.setServer);
 
   const nodesQ = useQuery({
     queryKey: ['nodes'],
@@ -245,6 +249,11 @@ export function Nodes() {
   };
   const onMenu = (n: NodeView, key: string) => {
     switch (key) {
+      case 'inbounds':
+        // The Inbounds page, narrowed to this node; it makes them there too.
+        showInboundsOf(n.id);
+        goTo('inbounds');
+        break;
       case 'xray':
         openXray(n);
         break;
@@ -560,6 +569,11 @@ export function Nodes() {
                 // What goes through the node's API needs the node answering.
                 const reachable = n.status.state === 'online';
                 const items: MenuProps['items'] = [
+                  {
+                    key: 'inbounds',
+                    icon: <CloudServerOutlined />,
+                    label: t('nodes.inboundsMenu'),
+                  },
                   {
                     key: 'xray',
                     icon: <CloudDownloadOutlined />,
