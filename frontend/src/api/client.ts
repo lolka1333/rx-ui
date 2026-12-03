@@ -2,6 +2,7 @@ import axios from 'axios';
 import { QueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/stores/auth';
 import { clearOverviewCache } from '@/lib/overviewCache';
+import { DATA_REV_HEADER, UNTOUCHED_BY_WRITES, createRevTracker, isWrite } from './dataRev';
 
 // Single QueryClient instance shared between the React provider tree and
 // the 401 interceptor below — the latter needs to cancel every in-flight
@@ -49,10 +50,26 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// A change made elsewhere: read again whatever the page shows (see `dataRev`).
+// Only the queries in use refetch; the rest are marked stale for their next
+// mount. `cancelRefetch: false` lets a read already on its way finish rather
+// than throwing it away for a second one: the answer that brought the news is
+// one of them.
+const revs = createRevTracker();
+
 apiClient.interceptors.response.use(
-  (resp) => resp,
+  (resp) => {
+    if (revs.observe(resp.headers[DATA_REV_HEADER], isWrite(resp.config.method))) {
+      void queryClient.invalidateQueries(
+        { predicate: (q) => !UNTOUCHED_BY_WRITES.has(String(q.queryKey[0])) },
+        { cancelRefetch: false },
+      );
+    }
+    return resp;
+  },
   (err) => {
     if (err.response?.status === 401) {
+      revs.reset();
       // Drop auth first so any query restarted by clear() reads a null
       // token and is short-circuited at the request interceptor.
       useAuth.getState().logout();

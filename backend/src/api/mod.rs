@@ -2,6 +2,7 @@ pub mod auth;
 pub mod backup;
 pub mod clients;
 pub mod dashboard;
+pub mod data_rev;
 pub mod inbounds;
 pub mod keygen;
 pub mod logs;
@@ -66,5 +67,10 @@ pub fn router(state: AppState) -> Router {
         // on :8080 in dev returns a "frontend assets not embedded" 500 — that's
         // intentional, browse via the Vite dev server.
         .fallback(static_assets::serve)
+        // Lets an open page see changes it did not make (see `data_rev`).
+        .layer(axum::middleware::from_fn_with_state(
+            state.data_rev.clone(),
+            data_rev::track,
+        ))
         .with_state(state)
 }

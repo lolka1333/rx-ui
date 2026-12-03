@@ -72,6 +72,9 @@ pub struct AppState {
     pub bind_host: Arc<str>,
     /// Every node's inbounds and clients as last read (see `api::nodes::remote`).
     pub node_directory: api::nodes::remote::NodeDirectory,
+    /// How many changes the API has taken, for open pages to notice the ones
+    /// made elsewhere (see `api::data_rev`).
+    pub data_rev: api::data_rev::DataRev,
     /// `oneshot::Sender` that signals the current listener task to
     /// gracefully shut down. Replaced (and the old handle dropped /
     /// scheduled for shutdown) when a new listener takes over.
@@ -235,6 +238,7 @@ async fn main() -> anyhow::Result<()> {
         current_port: Arc::new(AtomicU16::new(port)),
         bind_host: Arc::from(host.as_str()),
         node_directory,
+        data_rev: api::data_rev::DataRev::new(),
         listener_shutdown: Arc::new(RwLock::new(None)),
         current_sub_port: Arc::new(AtomicU16::new(0)),
         live_ipv4_outbound: Arc::new(AtomicBool::new(false)),
