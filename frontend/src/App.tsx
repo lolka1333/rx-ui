@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layout, Grid, theme } from 'antd';
 import { CloseOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
+import { useQueryClient } from '@tanstack/react-query';
 import { Sidebar } from '@/components/Sidebar';
 import { Login } from '@/pages/Login';
 import { Dashboard } from '@/pages/Dashboard';
@@ -12,7 +13,13 @@ import { Nodes } from '@/pages/Nodes';
 import { Settings } from '@/pages/Settings';
 import { SubscriptionLanding } from '@/pages/SubscriptionLanding';
 import { useAuth } from '@/stores/auth';
-import { useNav, isNavPage, isSettingsPage, settingsSectionOf } from '@/stores/nav';
+import {
+  useNav,
+  isNavPage,
+  isSettingsPage,
+  settingsSectionOf,
+  type NavPage,
+} from '@/stores/nav';
 import { LAYOUT_MAX_WIDTH, useLayoutWidth } from '@/stores/layoutWidth';
 import { SIDEBAR_WIDTH, SIDEBAR_COLLAPSED, MOBILE_DRAWER_Z } from '@/theme/palette';
 
@@ -36,6 +43,86 @@ const MOBILE_DRAWER = 260;
 const BTN_SIZE = 32;
 const BTN_TOP = 60;
 
+/** The content area's slots: each top-level page, and one for all of Settings. */
+type Slot = 'dashboard' | 'inbounds' | 'outbounds' | 'rules' | 'clients' | 'nodes' | 'settings';
+const SLOTS: readonly Slot[] = [
+  'dashboard',
+  'inbounds',
+  'outbounds',
+  'rules',
+  'clients',
+  'nodes',
+  'settings',
+];
+const slotOf = (page: NavPage): Slot => (isSettingsPage(page) ? 'settings' : page);
+
+/** The longest the other pages wait on the shown one's first answers. */
+const STAGE_WAIT_MS = 1500;
+
+/**
+ * Which slots are mounted. Every page stays mounted once it is up (see the
+ * content area below), but mounting all seven on load made the page on screen
+ * wait behind six it does not show: their first renders went ahead of its own,
+ * and its rows came about three times later on a reload. So at first only the
+ * shown page is up. The rest follow once its first answers are in and painted,
+ * one per frame, so a click still gets through between them. A page navigated
+ * to comes up at once.
+ */
+function useMountedSlots(current: NavPage, signedIn: boolean): (slot: Slot) => boolean {
+  const qc = useQueryClient();
+  const slot = slotOf(current);
+  const [visited, setVisited] = useState<ReadonlySet<Slot>>(() => new Set([slot]));
+  if (!visited.has(slot)) setVisited(new Set(visited).add(slot));
+  /** How many of `SLOTS`, in that order, the staging has brought up. */
+  const [staged, setStaged] = useState(0);
+
+  useEffect(() => {
+    if (!signedIn) return;
+    let cancelled = false;
+    let raf = 0;
+    let timer = 0;
+    let fallback = 0;
+    let started = false;
+    let unsubscribe = () => {};
+    // After the next paint, not ahead of it.
+    const afterPaint = (fn: () => void) => {
+      raf = requestAnimationFrame(() => {
+        timer = window.setTimeout(fn, 0);
+      });
+    };
+    const stage = (n: number) => {
+      if (cancelled) return;
+      setStaged(n);
+      if (n < SLOTS.length) afterPaint(() => stage(n + 1));
+    };
+    const start = () => {
+      if (started) return;
+      started = true;
+      unsubscribe();
+      window.clearTimeout(fallback);
+      // Behind the render the answers themselves set off (queued by the query
+      // client just before this), then after its paint.
+      timer = window.setTimeout(() => afterPaint(() => stage(1)), 0);
+    };
+    // The shown page's first answers are in once nothing is left in flight.
+    // Its queries are already out: children's effects run before this one.
+    unsubscribe = qc.getQueryCache().subscribe(() => {
+      if (qc.isFetching() === 0) start();
+    });
+    fallback = window.setTimeout(start, STAGE_WAIT_MS);
+    if (qc.isFetching() === 0) start();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      window.clearTimeout(fallback);
+      window.clearTimeout(timer);
+      cancelAnimationFrame(raf);
+    };
+  }, [qc, signedIn]);
+
+  return (s: Slot) => visited.has(s) || SLOTS.indexOf(s) < staged;
+}
+
 /** Top-level router. Splits public subscription landing from the
  *  admin shell BEFORE either side mounts, so the admin component's
  *  hook ladder (useAuth → useNav → useState → useEffect → …) is never
@@ -55,6 +142,7 @@ function AdminApp() {
   // unrelated zustand update.
   const current = useNav((s) => s.current);
   const setCurrent = useNav((s) => s.setCurrent);
+  const isUp = useMountedSlots(current, authToken !== null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [animX, setAnimX] = useState(0);
@@ -193,56 +281,57 @@ function AdminApp() {
             width: '100%',
           }}
         >
-          {/* Render all pages in parallel and hide inactive ones with
-              display:none rather than conditionally mounting. This preserves
-              per-page local state (open modals, edit form contents in
-              Inbounds, scroll position) across navigation. The pollers
+          {/* Every page, once up, stays mounted: inactive ones are hidden
+              with display:none rather than unmounted. This preserves
+              per-page local state (open modals, edit form contents
+              in Inbounds, scroll position) across navigation. The pollers
               inside each page keep running while hidden — for a single-admin
-              panel with four pages that's a negligible cost compared to the
-              UX hit of losing the user's in-progress edits when they tap
-              another nav item. */}
+              panel that's a negligible cost compared to the UX hit of losing
+              the user's in-progress edits when they tap another nav item.
+              On load the shown page comes up first, the rest right after it
+              (see useMountedSlots). */}
           <div
             className="app-page-fade"
             style={{ display: current === 'dashboard' ? 'block' : 'none' }}
           >
-            {dashboardPage}
+            {isUp('dashboard') && dashboardPage}
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'inbounds' ? 'block' : 'none' }}
           >
-            {inboundsPage}
+            {isUp('inbounds') && inboundsPage}
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'outbounds' ? 'block' : 'none' }}
           >
-            {outboundsPage}
+            {isUp('outbounds') && outboundsPage}
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'rules' ? 'block' : 'none' }}
           >
-            {rulesPage}
+            {isUp('rules') && rulesPage}
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'clients' ? 'block' : 'none' }}
           >
-            {clientsPage}
+            {isUp('clients') && clientsPage}
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'nodes' ? 'block' : 'none' }}
           >
-            {nodesPage}
+            {isUp('nodes') && nodesPage}
           </div>
           {/* No `app-page-fade` here, unlike the four above: this one wrapper
               holds BOTH settings pages, so its display never changes when the
               sidebar switches between them and the animation could not replay.
               Settings.tsx puts the fade on the two blocks that do toggle. */}
           <div style={{ display: isSettingsPage(current) ? 'block' : 'none' }}>
-            {settingsPage}
+            {isUp('settings') && settingsPage}
           </div>
         </Content>
       </Layout>
