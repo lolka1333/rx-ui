@@ -16,11 +16,13 @@
  * The switch is one control at the row's start: grey text on this server, the
  * same control tinted and naming the node on a node. The servers are picked
  * from a list rather than shown side by side: a row of buttons stops fitting at
- * a handful of nodes.
+ * a handful of nodes. The Inbounds page's server filter is the same control
+ * (`ServerSwitch`), there with every server at once as a choice too.
  */
 import { Input, Popover, theme } from 'antd';
 import {
   CloudServerOutlined,
+  ClusterOutlined,
   DownOutlined,
   HomeOutlined,
   SearchOutlined,
@@ -30,8 +32,8 @@ import { Fragment, useContext, useEffect, useMemo, useRef, useState, type ReactN
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { ApiScopeContext, scopeFor } from '@/api/scope';
-import type { NodeState, NodeView } from '@/api/types';
-import { THIS_SERVER } from '@/stores/inboundsFilter';
+import type { NodeState, NodeStatus, NodeView } from '@/api/types';
+import { ALL_SERVERS, THIS_SERVER } from '@/stores/inboundsFilter';
 import { useNav, type NavPage } from '@/stores/nav';
 import { useServerScope, type ScopedPage } from '@/stores/serverScope';
 import {
@@ -150,59 +152,47 @@ function Dot({ color }: { color: string }) {
 /** Latency for a node that answers; its state otherwise. */
 function useNodeMeta() {
   const { t } = useTranslation();
-  return (n: NodeView) => {
-    if (n.status.state !== 'online') return t(`nodes.state.${n.status.state}`);
-    return n.status.latency_ms != null ? `${n.status.latency_ms} ms` : '';
+  return (s: NodeStatus) => {
+    if (s.state !== 'online') return t(`nodes.state.${s.state}`);
+    return s.latency_ms != null ? `${s.latency_ms} ms` : '';
   };
 }
 
+/** A node as the switch offers it; one the Inbounds page knows only from its
+ *  inbounds comes without an address or a state. */
+export type SwitchNode = Pick<NodeView, 'id' | 'name'> & Partial<Pick<NodeView, 'url' | 'status'>>;
+
 /**
- * One control either way, at the row's start: grey text on this server, and on
- * a node the same control tinted and naming it, since a save there lands on
- * another machine. The way back is the list's first entry.
+ * The server switch, one control at the row's start: grey text on this server
+ * (or on all of them), and on a node the same control tinted and naming it.
+ * The servers are picked from a list it opens.
+ *
+ * `edit` picks whose settings a page edits; `filter` picks whose rows a list
+ * shows. A filter also offers every server at once, and a node that does not
+ * answer stays a choice there: its rows are the last copy it gave.
  */
-function ServerBar({ state }: { state: SwitchState }) {
+export function ServerSwitch({
+  mode,
+  nodes,
+  value,
+  onPick,
+}: {
+  mode: 'edit' | 'filter';
+  nodes: SwitchNode[];
+  value: string;
+  onPick: (id: string) => void;
+}) {
   const { t } = useTranslation();
   const stateColor = useStateColor();
   const meta = useNodeMeta();
-  const node = state.nodes.find((n) => n.id === state.selected);
-
-  return (
-    <ServerPicker state={state}>
-      {node ? (
-        <button
-          type="button"
-          className="app-scope-here is-node"
-          aria-label={`${t('inbounds.scopeEditingNode')}: ${node.name}`}
-        >
-          <CloudServerOutlined style={{ fontSize: 16 }} />
-          <span className="app-scope-here-name">{node.name}</span>
-          {/* Only what is wrong: an answering node needs no word about it. */}
-          {node.status.state !== 'online' && (
-            <span style={{ color: stateColor(node.status.state), whiteSpace: 'nowrap' }}>
-              · {meta(node)}
-            </span>
-          )}
-          <DownOutlined style={{ fontSize: 11 }} />
-        </button>
-      ) : (
-        <button type="button" className="app-scope-here">
-          <HomeOutlined style={{ fontSize: 16 }} />
-          {t('inbounds.thisServer')}
-          <DownOutlined style={{ fontSize: 11 }} />
-        </button>
-      )}
-    </ServerPicker>
-  );
-}
-
-/** Unfolds rightward from the switch at the row's start. Where that runs out
- *  of room (a phone), it slides back inside the screen: antd's corner
- *  placements only flip, and flipped it ran off the other edge and zoomed the
- *  page out. */
-function ServerPicker({ state, children }: { state: SwitchState; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const node = nodes.find((n) => n.id === value);
+  const down = node?.status && node.status.state !== 'online' ? node.status : null;
+
   return (
+    // Unfolds rightward from the row's start. Where that runs out of room (a
+    // phone), it slides back inside the screen: antd's corner placements only
+    // flip, and flipped it ran off the other edge and zoomed the page out.
     <Popover
       open={open}
       onOpenChange={setOpen}
@@ -211,16 +201,65 @@ function ServerPicker({ state, children }: { state: SwitchState; children: React
       align={{ overflow: { shiftX: true, adjustY: true } }}
       arrow={false}
       destroyOnHidden
-      content={<ServerList state={state} onDone={() => setOpen(false)} />}
+      content={
+        <ServerList
+          mode={mode}
+          nodes={nodes}
+          value={value}
+          onPick={onPick}
+          onDone={() => setOpen(false)}
+        />
+      }
     >
-      {children}
+      {node ? (
+        <button
+          type="button"
+          className="app-scope-here is-node"
+          aria-label={
+            mode === 'edit' ? `${t('inbounds.scopeEditingNode')}: ${node.name}` : undefined
+          }
+        >
+          <CloudServerOutlined style={{ fontSize: 16 }} />
+          <span className="app-scope-here-name">{node.name}</span>
+          {/* Only what is wrong: an answering node needs no word about it. */}
+          {down && (
+            <span style={{ color: stateColor(down.state), whiteSpace: 'nowrap' }}>
+              · {meta(down)}
+            </span>
+          )}
+          <DownOutlined style={{ fontSize: 11 }} />
+        </button>
+      ) : (
+        <button type="button" className="app-scope-here">
+          {value === ALL_SERVERS ? (
+            <ClusterOutlined style={{ fontSize: 16 }} />
+          ) : (
+            <HomeOutlined style={{ fontSize: 16 }} />
+          )}
+          {value === ALL_SERVERS ? t('inbounds.scopeAll') : t('inbounds.thisServer')}
+          <DownOutlined style={{ fontSize: 11 }} />
+        </button>
+      )}
     </Popover>
+  );
+}
+
+/** The switch in `ScopeToolbar`: a pick that would drop unsaved edits asks. */
+function ServerBar({ state }: { state: SwitchState }) {
+  const pointAt = usePointAt();
+  return (
+    <ServerSwitch
+      mode="edit"
+      nodes={state.nodes}
+      value={state.selected}
+      onPick={(id) => pointAt(state.page, id)}
+    />
   );
 }
 
 interface Entry {
   id: string;
-  node: NodeView | null;
+  node: SwitchNode | null;
   disabled: boolean;
 }
 
@@ -235,47 +274,53 @@ function hostOf(url: string): string {
   }
 }
 
-function ServerList({ state, onDone }: { state: SwitchState; onDone: () => void }) {
+function ServerList({
+  mode,
+  nodes: all,
+  value,
+  onPick,
+  onDone,
+}: {
+  mode: 'edit' | 'filter';
+  nodes: SwitchNode[];
+  value: string;
+  onPick: (id: string) => void;
+  onDone: () => void;
+}) {
   const { t } = useTranslation();
-  const pointAt = usePointAt();
   const stateColor = useStateColor();
   const meta = useNodeMeta();
   const [query, setQuery] = useState('');
+  // A node that does not answer has nothing to show or to take when a page
+  // would edit it. The one already picked stays, to show the last copy it gave.
+  const takes = (n: SwitchNode) =>
+    mode === 'filter' || n.status?.state === 'online' || n.id === value;
+  const tops = mode === 'filter' ? [ALL_SERVERS, THIS_SERVER] : [THIS_SERVER];
   // The arrows start from the server picked, as the list opens on it.
   const [active, setActive] = useState(() => {
-    const ids = [
-      THIS_SERVER,
-      ...state.nodes
-        .filter((n) => n.status.state === 'online' || n.id === state.selected)
-        .map((n) => n.id),
-    ];
-    return Math.max(ids.indexOf(state.selected), 0);
+    const ids = [...tops, ...all.filter(takes).map((n) => n.id)];
+    return Math.max(ids.indexOf(value), 0);
   });
   // The keyboard's row is drawn once the keyboard is used: before that it would
   // be a second highlight beside the server picked.
   const [keyed, setKeyed] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
+  const label = (id: string) =>
+    id === ALL_SERVERS ? t('inbounds.scopeAll') : t('inbounds.thisServer');
   const needle = query.trim().toLowerCase();
   const nodes = needle
-    ? state.nodes.filter(
-        (n) => n.name.toLowerCase().includes(needle) || hostOf(n.url).includes(needle),
+    ? all.filter(
+        (n) => n.name.toLowerCase().includes(needle) || hostOf(n.url ?? '').includes(needle),
       )
-    : state.nodes;
-  const here = t('inbounds.thisServer');
+    : all;
   const entries: Entry[] = [
-    ...(!needle || here.toLowerCase().includes(needle)
-      ? [{ id: THIS_SERVER, node: null, disabled: false }]
-      : []),
-    // A node that does not answer has nothing to show or to take. The one
-    // already picked stays, to show the last copy it gave.
-    ...nodes.map((n) => ({
-      id: n.id,
-      node: n,
-      disabled: n.status.state !== 'online' && n.id !== state.selected,
-    })),
+    ...tops
+      .filter((id) => !needle || label(id).toLowerCase().includes(needle))
+      .map((id) => ({ id, node: null, disabled: false })),
+    ...nodes.map((n) => ({ id: n.id, node: n, disabled: !takes(n) })),
   ];
-  const withSearch = state.nodes.length >= SEARCH_FROM;
+  const withSearch = all.length >= SEARCH_FROM;
   const pickable = entries.filter((e) => !e.disabled);
   const current = pickable[Math.min(active, pickable.length - 1)]?.id;
 
@@ -293,7 +338,7 @@ function ServerList({ state, onDone }: { state: SwitchState; onDone: () => void 
 
   const pick = (id: string) => {
     onDone();
-    if (id !== state.selected) pointAt(state.page, id);
+    if (id !== value) onPick(id);
   };
   // On the search field only: there the arrows walk the list and Enter takes
   // the row they are on. A row's own Enter is its click.
@@ -314,16 +359,22 @@ function ServerList({ state, onDone }: { state: SwitchState; onDone: () => void 
       key={e.id}
       type="button"
       role="option"
-      aria-selected={e.id === state.selected}
+      aria-selected={e.id === value}
       disabled={e.disabled}
-      className={`app-server-pick-item${e.id === state.selected ? ' is-selected' : ''}${
+      className={`app-server-pick-item${e.id === value ? ' is-selected' : ''}${
         e.id === shownActive ? ' is-active' : ''
       }`}
       onClick={() => pick(e.id)}
     >
-      {e.node ? <Dot color={stateColor(e.node.status.state)} /> : <HomeOutlined />}
-      <span className="app-server-pick-name">{e.node ? e.node.name : here}</span>
-      {e.node && <span className="app-server-pick-meta">{meta(e.node)}</span>}
+      {e.node ? (
+        <Dot color={e.node.status ? stateColor(e.node.status.state) : 'var(--text-3)'} />
+      ) : e.id === ALL_SERVERS ? (
+        <ClusterOutlined />
+      ) : (
+        <HomeOutlined />
+      )}
+      <span className="app-server-pick-name">{e.node ? e.node.name : label(e.id)}</span>
+      {e.node?.status && <span className="app-server-pick-meta">{meta(e.node.status)}</span>}
     </button>
   );
 
@@ -354,7 +405,7 @@ function ServerList({ state, onDone }: { state: SwitchState; onDone: () => void 
         {entries.filter((e) => !e.node).map(row)}
         {nodes.length > 0 && (
           <div className="app-server-pick-head">
-            {t('inbounds.scopeNodes', { count: state.nodes.length })}
+            {t('inbounds.scopeNodes', { count: all.length })}
           </div>
         )}
         {entries.filter((e) => e.node).map(row)}

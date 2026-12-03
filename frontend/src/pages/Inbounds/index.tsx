@@ -13,7 +13,6 @@ import {
   Grid,
   Modal,
   Popconfirm,
-  Segmented,
   Select,
   Space,
   Switch,
@@ -37,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { ApiScopeContext, scopeFor } from '@/api/scope';
+import { ServerSwitch } from '@/components/ServerScope';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
 import { useClientsFilter } from '@/stores/clientsFilter';
@@ -154,6 +154,11 @@ export function Inbounds() {
     serverFilter === THIS_SERVER || servers.some((s) => s.id === serverFilter)
       ? serverFilter
       : ALL_SERVERS;
+  // With their state where the node is known, for the switch's list.
+  const switchNodes = useMemo(
+    () => servers.map((s) => nodes.find((n) => n.id === s.id) ?? s),
+    [servers, nodes],
+  );
   const visible = useMemo(
     () =>
       server === ALL_SERVERS
@@ -386,18 +391,12 @@ export function Inbounds() {
         }}
       >
         {servers.length > 0 && (
-          // A long row of nodes scrolls sideways rather than wrap the button.
-          <div style={{ marginRight: 'auto', maxWidth: '100%', overflowX: 'auto' }}>
-            <Segmented
-              value={server}
-              onChange={(v) => setServerFilter(String(v))}
-              options={[
-                { value: ALL_SERVERS, label: t('inbounds.allServers') },
-                { value: THIS_SERVER, label: t('inbounds.thisServer') },
-                ...servers.map((n) => ({ value: n.id, label: n.name })),
-              ]}
-            />
-          </div>
+          <ServerSwitch
+            mode="filter"
+            nodes={switchNodes}
+            value={server}
+            onPick={setServerFilter}
+          />
         )}
         <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
           {t('inbounds.addInbound')}

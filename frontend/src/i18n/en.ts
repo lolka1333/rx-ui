@@ -857,7 +857,7 @@ export const en: Dict = {
     editTitle: 'Edit: {{tag}}',
     newTitle: 'New inbound',
     server: 'Server',
-    allServers: 'All',
+    scopeAll: 'All servers',
     thisServer: 'This server',
     onNode: 'On node {{name}}',
     onNodeDown: 'On node {{name}}: it is not answering now, showing what was last read',

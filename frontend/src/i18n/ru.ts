@@ -857,7 +857,7 @@ export const ru = {
     editTitle: 'Редактировать: {{tag}}',
     newTitle: 'Новое подключение',
     server: 'Сервер',
-    allServers: 'Все',
+    scopeAll: 'Все серверы',
     thisServer: 'Этот сервер',
     onNode: 'На узле {{name}}',
     onNodeDown: 'На узле {{name}}: он сейчас не отвечает, показано последнее известное',
