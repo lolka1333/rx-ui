@@ -3,6 +3,7 @@ import { Layout, Grid, theme } from 'antd';
 import { CloseOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { Sidebar } from '@/components/Sidebar';
+import { PageShownContext } from '@/components/pageShown';
 import { Login } from '@/pages/Login';
 import { Dashboard } from '@/pages/Dashboard';
 import { Inbounds } from '@/pages/Inbounds';
@@ -294,44 +295,58 @@ function AdminApp() {
             className="app-page-fade"
             style={{ display: current === 'dashboard' ? 'block' : 'none' }}
           >
-            {isUp('dashboard') && dashboardPage}
+            <PageShownContext.Provider value={current === 'dashboard'}>
+              {isUp('dashboard') && dashboardPage}
+            </PageShownContext.Provider>
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'inbounds' ? 'block' : 'none' }}
           >
-            {isUp('inbounds') && inboundsPage}
+            <PageShownContext.Provider value={current === 'inbounds'}>
+              {isUp('inbounds') && inboundsPage}
+            </PageShownContext.Provider>
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'outbounds' ? 'block' : 'none' }}
           >
-            {isUp('outbounds') && outboundsPage}
+            <PageShownContext.Provider value={current === 'outbounds'}>
+              {isUp('outbounds') && outboundsPage}
+            </PageShownContext.Provider>
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'rules' ? 'block' : 'none' }}
           >
-            {isUp('rules') && rulesPage}
+            <PageShownContext.Provider value={current === 'rules'}>
+              {isUp('rules') && rulesPage}
+            </PageShownContext.Provider>
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'clients' ? 'block' : 'none' }}
           >
-            {isUp('clients') && clientsPage}
+            <PageShownContext.Provider value={current === 'clients'}>
+              {isUp('clients') && clientsPage}
+            </PageShownContext.Provider>
           </div>
           <div
             className="app-page-fade"
             style={{ display: current === 'nodes' ? 'block' : 'none' }}
           >
-            {isUp('nodes') && nodesPage}
+            <PageShownContext.Provider value={current === 'nodes'}>
+              {isUp('nodes') && nodesPage}
+            </PageShownContext.Provider>
           </div>
           {/* No `app-page-fade` here, unlike the four above: this one wrapper
               holds BOTH settings pages, so its display never changes when the
               sidebar switches between them and the animation could not replay.
               Settings.tsx puts the fade on the two blocks that do toggle. */}
           <div style={{ display: isSettingsPage(current) ? 'block' : 'none' }}>
-            {isUp('settings') && settingsPage}
+            <PageShownContext.Provider value={isSettingsPage(current)}>
+              {isUp('settings') && settingsPage}
+            </PageShownContext.Provider>
           </div>
         </Content>
       </Layout>

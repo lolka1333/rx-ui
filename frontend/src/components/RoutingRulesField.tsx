@@ -43,6 +43,7 @@ import {
   PlusOutlined,
 } from '@ant-design/icons';
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -51,6 +52,7 @@ import {
   type DragEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { usePageShown } from '@/components/pageShown';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
@@ -345,12 +347,37 @@ export function RoutingRulesField({
   // chip into an ellipsis.
   const condsRef = useRef<HTMLSpanElement>(null);
   const [condsWidth, setCondsWidth] = useState(0);
+  // The chips follow the column's width and the column's width follows the
+  // chips (the table sizes columns to content), so the two settle over a few
+  // passes, starting from every chip shown. Measured after each render and
+  // before the paint, those passes all land inside one frame. Left to the
+  // ResizeObserver, they went one per frame and each was drawn: on load the
+  // table showed up wide, scrolling and cut off, then shrank into place.
+  //
+  // A hidden page measures 0, which would read as "no width known" and bring
+  // every chip back: the page then came back from another one wide and cut
+  // off. So the width is kept while hidden and measured again as it shows.
+  const shown = usePageShown();
+  const passes = useRef(0);
   useLayoutEffect(() => {
+    const w = condsRef.current?.getBoundingClientRect().width ?? 0;
+    // Narrowing only ever narrows it further; the cap is there in case a
+    // layout ever swings back and forth instead.
+    if (!shown || w === 0 || Math.abs(w - condsWidth) < 1 || passes.current >= 8) {
+      passes.current = 0;
+      return;
+    }
+    passes.current += 1;
+    setCondsWidth(w);
+  }, [condsWidth, value, isMobile, shown]);
+  // Later changes of the room it has: the window, the sidebar.
+  useEffect(() => {
     const el = condsRef.current;
     if (!el) return undefined;
-    const measure = () => setCondsWidth(el.getBoundingClientRect().width);
-    measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setCondsWidth(w);
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
