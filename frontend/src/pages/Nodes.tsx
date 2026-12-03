@@ -287,13 +287,13 @@ export function Nodes() {
         break;
       // The pages that edit this panel's, switched to the node's.
       case 'outbounds':
-        pointAt('outbounds', n.id, () => goTo('outbounds'));
+        pointAt('outbounds', n.id, { then: () => goTo('outbounds') });
         break;
       case 'rules':
-        pointAt('rules', n.id, () => goTo('rules'));
+        pointAt('rules', n.id, { then: () => goTo('rules') });
         break;
       case 'xray-settings':
-        pointAt('xray', n.id, () => goTo('settings-xray'));
+        pointAt('xray', n.id, { then: () => goTo('settings-xray') });
         break;
       case 'xray':
         openXray(n);

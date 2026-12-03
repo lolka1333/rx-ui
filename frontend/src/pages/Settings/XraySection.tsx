@@ -8,11 +8,11 @@ import { App, Form, Input, Select, Tabs, Tag, Tooltip, Typography } from 'antd';
 import type { SelectProps } from 'antd';
 import { BranchesOutlined, GlobalOutlined, CheckOutlined, CloseOutlined, ControlOutlined, DownOutlined, LoadingOutlined } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useContext, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { useApiScope } from '@/api/scope';
-import { useScopeDirty } from '@/components/serverScopeHooks';
+import { ScopeSwitchedContext, useScopeDirty } from '@/components/serverScopeHooks';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
@@ -386,6 +386,13 @@ export function XraySection({
 
   const data = settingsQuery.data;
   const state = useLoadState([settingsQuery]);
+  // The page fades in as a whole with its first form (see Settings). A form
+  // that comes after that, another server's or one answering late, fades in on
+  // its own as the other pages' content does, rather than popping in. Once:
+  // left on, the fade would play again on every return to the page, over the
+  // page's own.
+  const switched = useContext(ScopeSwitchedContext);
+  const [reveal, setReveal] = useState(() => switched || data === undefined);
   const xrayBaseline = useMemo(
     () => (data ? {
             xray_freedom_strategy: data.xray_freedom_strategy,
@@ -422,392 +429,399 @@ export function XraySection({
       <LoadError state={state} />
       <LoadStale state={state} />
       {data && (
-        <Form<XrayFormValues>
-          form={form}
-          layout="vertical"
-          autoComplete="off"
-          key={JSON.stringify([
-            data.xray_freedom_strategy,
-            data.xray_routing_strategy,
-            data.xray_freedom_allow_private ?? [],
-            data.xray_freedom_block_delay ?? '',
-            data.xray_test_url,
-            data.xray_block_bittorrent,
-            data.xray_blocked_ips,
-            data.xray_blocked_domains,
-            data.xray_direct_ips,
-            data.xray_direct_domains,
-            data.xray_ipv4_domains,
-            data.xray_dns_servers ?? [],
-            data.xray_dns_hosts ?? [],
-            data.xray_dns_query_strategy,
-            data.xray_dns_client_ip,
-            data.xray_dns_tag,
-            data.xray_dns_disable_cache,
-            data.xray_dns_disable_fallback,
-            data.xray_dns_disable_fallback_if_match,
-            data.xray_dns_parallel_query,
-            data.xray_dns_use_system_hosts,
-            data.xray_dns_serve_stale,
-            data.xray_dns_serve_expired_ttl,
-            data.xray_dns_serve_clients,
-            data.xray_custom_rules ?? [],
-            data.xray_rule_order ?? [],
-          ])}
-          initialValues={xrayBaseline}
-          disabled={mutation.isPending}
-          onValuesChange={() =>
-            setDirty(differsFromSaved(form.getFieldsValue(true), xrayBaseline))
-          }
-          onFinish={(v) => mutation.mutate(v)}
+        <div
+          className={reveal ? 'app-content-reveal' : undefined}
+          onAnimationEnd={(e) => {
+            if (e.target === e.currentTarget) setReveal(false);
+          }}
         >
-          <Tabs
-            className="xray-tabs app-settings-tabs"
-            activeKey={xrayTab}
-            onChange={(k) => setXrayTab(k as XrayTab)}
-            items={[
-              {
-                key: 'basic',
-                // forceRender keeps every tab's fields mounted in the form even
-                // while another tab is shown — otherwise antd lazy-mounts panes
-                // and an unvisited tab's fields drop out of the submit payload.
-                forceRender: true,
-                label: t('settings.xrayTabBasic'),
-                icon: <ControlOutlined />,
-                children: (
-                  <FieldGroup title={t('settings.xrayGroupBasic')}>
-                    <Form.Item
-                      name="xray_freedom_strategy"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayFreedomStrategy')}
-                          desc={t('settings.xrayFreedomStrategyHint')}
-                        />
-                      }
-                    >
-                      <Select options={FREEDOM_STRATEGY_OPTIONS} />
-                    </Form.Item>
-                    {/* Sits with Freedom rather than among the routing lists
-                        because it is a property of that outbound and, like the
-                        strategy above it, only reaches xray on the next
-                        restart — the routing lists are pushed into the live
-                        router instead, and mixing the two rhythms in one group
-                        made "saved" mean two different things. */}
-                    <Form.Item
-                      name="xray_freedom_allow_private"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayFreedomAllowPrivate')}
-                          desc={t('settings.xrayFreedomAllowPrivateHint')}
-                        />
-                      }
-                    >
-                      <Select
-                        mode="tags"
-                        options={PRIVATE_ALLOW_PRESETS}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayFreedomAllowPrivatePlaceholder')}
-                      />
-                    </Form.Item>
-                    {/* Same outbound, same restart-to-apply rhythm, so it sits
-                        with the two above rather than near the routing lists. */}
-                    <Form.Item
-                      name="xray_freedom_block_delay"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayFreedomBlockDelay')}
-                          desc={t('settings.xrayFreedomBlockDelayHint')}
-                        />
-                      }
-                    >
-                      <Input
-                        placeholder={t('settings.xrayFreedomBlockDelayPlaceholder')}
-                        spellCheck={false}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      name="xray_routing_strategy"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayRoutingStrategy')}
-                          desc={t('settings.xrayRoutingStrategyHint')}
-                        />
-                      }
-                    >
-                      <Select options={ROUTING_STRATEGY_OPTIONS} />
-                    </Form.Item>
-                    {/* A closed list, not free text: the exit IP only shows up
-                        when the reply is one the backend can read (see
-                        TEST_URL_TRACE / TEST_URL_PLAIN). The test action is the
-                        icon beside the field — click to run, then it recolours
-                        by result, with status / latency / exit IP in its
-                        tooltip. The detailed toast still fires on click. */}
-                    <Form.Item
-                      name="xray_test_url"
-                      className="app-field-testurl"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayTestUrl')}
-                          desc={t('settings.xrayTestUrlHint')}
-                        />
-                      }
-                    >
-                      <Select
-                        popupMatchSelectWidth={false}
-                        options={[
-                          {
-                            label: t('settings.xrayTestGroupTrace'),
-                            options: TEST_URL_TRACE.map((value) => ({
-                              value,
-                              label: hostOf(value),
-                            })),
-                          },
-                          {
-                            label: t('settings.xrayTestGroupPlain'),
-                            options: TEST_URL_PLAIN.map((value) => ({
-                              value,
-                              label: hostOf(value),
-                            })),
-                          },
-                        ]}
-                        suffixIcon={
-                          <span className="app-testurl-suffix">
-                          <Tooltip
-                            // Force the tooltip shut while a test runs. Clicking
-                            // the icon with the result tooltip open would swap its
-                            // text and reposition the *open* popup, briefly
-                            // overflowing for one frame (a scrollbar flash / jerk).
-                            // Hiding it during the test skips that reposition; a
-                            // fresh show afterwards positions cleanly on its own.
-                            open={testing ? false : undefined}
-                            title={
-                              testResult
-                                ? testResult.ok
-                                  ? [
-                                      `${testResult.status} · ${testResult.latency_ms} ms`,
-                                      testResult.exit_ip,
-                                      testResult.exit_loc,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(' · ')
-                                  : testResult.status
-                                    ? `HTTP ${testResult.status}`
-                                    : (testResult.error ??
-                                      t('settings.xrayTestError'))
-                                : t('settings.xrayTestRun')
-                            }
-                          >
-                            <span
-                              role="button"
-                              aria-label={t('settings.xrayTestRun')}
-                              // Don't let the icon steal focus into the URL input
-                              // on click — focusing a partly-scrolled field makes
-                              // the browser scroll it into view, jerking the modal.
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (!testing) runTest();
-                              }}
-                              style={{
-                                cursor: testing ? 'default' : 'pointer',
-                                display: 'inline-flex',
-                                fontSize: 16,
-                              }}
-                            >
-                              {testing ? (
-                                <LoadingOutlined />
-                              ) : testResult ? (
-                                testResult.ok ? (
-                                  <CheckOutlined style={{ color: '#52c41a' }} />
-                                ) : (
-                                  <CloseOutlined style={{ color: '#ff4d4f' }} />
-                                )
-                              ) : (
-                                <CheckOutlined style={{ opacity: 0.45 }} />
-                              )}
-                            </span>
-                          </Tooltip>
-                          {/* Keep a chevron so the field still reads as a list.
-                              It is inert (see CSS): the click falls through to
-                              the selector, which opens the dropdown. */}
-                          <DownOutlined className="app-testurl-chevron" />
-                          </span>
+          <Form<XrayFormValues>
+            form={form}
+            layout="vertical"
+            autoComplete="off"
+            key={JSON.stringify([
+              data.xray_freedom_strategy,
+              data.xray_routing_strategy,
+              data.xray_freedom_allow_private ?? [],
+              data.xray_freedom_block_delay ?? '',
+              data.xray_test_url,
+              data.xray_block_bittorrent,
+              data.xray_blocked_ips,
+              data.xray_blocked_domains,
+              data.xray_direct_ips,
+              data.xray_direct_domains,
+              data.xray_ipv4_domains,
+              data.xray_dns_servers ?? [],
+              data.xray_dns_hosts ?? [],
+              data.xray_dns_query_strategy,
+              data.xray_dns_client_ip,
+              data.xray_dns_tag,
+              data.xray_dns_disable_cache,
+              data.xray_dns_disable_fallback,
+              data.xray_dns_disable_fallback_if_match,
+              data.xray_dns_parallel_query,
+              data.xray_dns_use_system_hosts,
+              data.xray_dns_serve_stale,
+              data.xray_dns_serve_expired_ttl,
+              data.xray_dns_serve_clients,
+              data.xray_custom_rules ?? [],
+              data.xray_rule_order ?? [],
+            ])}
+            initialValues={xrayBaseline}
+            disabled={mutation.isPending}
+            onValuesChange={() =>
+              setDirty(differsFromSaved(form.getFieldsValue(true), xrayBaseline))
+            }
+            onFinish={(v) => mutation.mutate(v)}
+          >
+            <Tabs
+              className="xray-tabs app-settings-tabs"
+              activeKey={xrayTab}
+              onChange={(k) => setXrayTab(k as XrayTab)}
+              items={[
+                {
+                  key: 'basic',
+                  // forceRender keeps every tab's fields mounted in the form even
+                  // while another tab is shown — otherwise antd lazy-mounts panes
+                  // and an unvisited tab's fields drop out of the submit payload.
+                  forceRender: true,
+                  label: t('settings.xrayTabBasic'),
+                  icon: <ControlOutlined />,
+                  children: (
+                    <FieldGroup title={t('settings.xrayGroupBasic')}>
+                      <Form.Item
+                        name="xray_freedom_strategy"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayFreedomStrategy')}
+                            desc={t('settings.xrayFreedomStrategyHint')}
+                          />
                         }
-                      />
-                    </Form.Item>
-                  </FieldGroup>
-                ),
-              },
-              {
-                key: 'routing',
-                forceRender: true,
-                label: t('settings.xrayTabRouting'),
-                icon: <BranchesOutlined />,
-                children: (
-                  <>
-                  <FieldGroup
-                    title={t('settings.xrayGroupRouting')}
-                    sub={t('settings.hoverForHint')}
-                    className="app-rt-dense"
-                  >
-                    <Form.Item
-                      name="xray_block_bittorrent"
-                      className="app-field-switch"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayBlockBittorrent')}
-                          hint={t('settings.xrayBlockBittorrentHint')}
+                      >
+                        <Select options={FREEDOM_STRATEGY_OPTIONS} />
+                      </Form.Item>
+                      {/* Sits with Freedom rather than among the routing lists
+                          because it is a property of that outbound and, like the
+                          strategy above it, only reaches xray on the next
+                          restart — the routing lists are pushed into the live
+                          router instead, and mixing the two rhythms in one group
+                          made "saved" mean two different things. */}
+                      <Form.Item
+                        name="xray_freedom_allow_private"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayFreedomAllowPrivate')}
+                            desc={t('settings.xrayFreedomAllowPrivateHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          options={PRIVATE_ALLOW_PRESETS}
+                          showSearch={{ optionFilterProp: 'label' }}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayFreedomAllowPrivatePlaceholder')}
                         />
-                      }
-                      valuePropName="checked"
-                    >
-                      <RowSwitch />
-                    </Form.Item>
-                    <Form.Item
-                      name="xray_blocked_ips"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayBlockedIps')}
-                          hint={t('settings.xrayBlockedIpsHint')}
+                      </Form.Item>
+                      {/* Same outbound, same restart-to-apply rhythm, so it sits
+                          with the two above rather than near the routing lists. */}
+                      <Form.Item
+                        name="xray_freedom_block_delay"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayFreedomBlockDelay')}
+                            desc={t('settings.xrayFreedomBlockDelayHint')}
+                          />
+                        }
+                      >
+                        <Input
+                          placeholder={t('settings.xrayFreedomBlockDelayPlaceholder')}
+                          spellCheck={false}
                         />
-                      }
-                    >
-                      <Select
-                        mode="tags"
-                        options={GEOIP_PRESETS}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        optionRender={renderGeoOption}
-                        tagRender={renderGeoTag}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayGeoIpPlaceholder')}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      name="xray_blocked_domains"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayBlockedDomains')}
-                          hint={t('settings.xrayBlockedDomainsHint')}
+                      </Form.Item>
+                      <Form.Item
+                        name="xray_routing_strategy"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayRoutingStrategy')}
+                            desc={t('settings.xrayRoutingStrategyHint')}
+                          />
+                        }
+                      >
+                        <Select options={ROUTING_STRATEGY_OPTIONS} />
+                      </Form.Item>
+                      {/* A closed list, not free text: the exit IP only shows up
+                          when the reply is one the backend can read (see
+                          TEST_URL_TRACE / TEST_URL_PLAIN). The test action is the
+                          icon beside the field — click to run, then it recolours
+                          by result, with status / latency / exit IP in its
+                          tooltip. The detailed toast still fires on click. */}
+                      <Form.Item
+                        name="xray_test_url"
+                        className="app-field-testurl"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayTestUrl')}
+                            desc={t('settings.xrayTestUrlHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          popupMatchSelectWidth={false}
+                          options={[
+                            {
+                              label: t('settings.xrayTestGroupTrace'),
+                              options: TEST_URL_TRACE.map((value) => ({
+                                value,
+                                label: hostOf(value),
+                              })),
+                            },
+                            {
+                              label: t('settings.xrayTestGroupPlain'),
+                              options: TEST_URL_PLAIN.map((value) => ({
+                                value,
+                                label: hostOf(value),
+                              })),
+                            },
+                          ]}
+                          suffixIcon={
+                            <span className="app-testurl-suffix">
+                            <Tooltip
+                              // Force the tooltip shut while a test runs. Clicking
+                              // the icon with the result tooltip open would swap its
+                              // text and reposition the *open* popup, briefly
+                              // overflowing for one frame (a scrollbar flash / jerk).
+                              // Hiding it during the test skips that reposition; a
+                              // fresh show afterwards positions cleanly on its own.
+                              open={testing ? false : undefined}
+                              title={
+                                testResult
+                                  ? testResult.ok
+                                    ? [
+                                        `${testResult.status} · ${testResult.latency_ms} ms`,
+                                        testResult.exit_ip,
+                                        testResult.exit_loc,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(' · ')
+                                    : testResult.status
+                                      ? `HTTP ${testResult.status}`
+                                      : (testResult.error ??
+                                        t('settings.xrayTestError'))
+                                  : t('settings.xrayTestRun')
+                              }
+                            >
+                              <span
+                                role="button"
+                                aria-label={t('settings.xrayTestRun')}
+                                // Don't let the icon steal focus into the URL input
+                                // on click — focusing a partly-scrolled field makes
+                                // the browser scroll it into view, jerking the modal.
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!testing) runTest();
+                                }}
+                                style={{
+                                  cursor: testing ? 'default' : 'pointer',
+                                  display: 'inline-flex',
+                                  fontSize: 16,
+                                }}
+                              >
+                                {testing ? (
+                                  <LoadingOutlined />
+                                ) : testResult ? (
+                                  testResult.ok ? (
+                                    <CheckOutlined style={{ color: '#52c41a' }} />
+                                  ) : (
+                                    <CloseOutlined style={{ color: '#ff4d4f' }} />
+                                  )
+                                ) : (
+                                  <CheckOutlined style={{ opacity: 0.45 }} />
+                                )}
+                              </span>
+                            </Tooltip>
+                            {/* Keep a chevron so the field still reads as a list.
+                                It is inert (see CSS): the click falls through to
+                                the selector, which opens the dropdown. */}
+                            <DownOutlined className="app-testurl-chevron" />
+                            </span>
+                          }
                         />
-                      }
+                      </Form.Item>
+                    </FieldGroup>
+                  ),
+                },
+                {
+                  key: 'routing',
+                  forceRender: true,
+                  label: t('settings.xrayTabRouting'),
+                  icon: <BranchesOutlined />,
+                  children: (
+                    <>
+                    <FieldGroup
+                      title={t('settings.xrayGroupRouting')}
+                      sub={t('settings.hoverForHint')}
+                      className="app-rt-dense"
                     >
-                      <Select
-                        mode="tags"
-                        options={GEOSITE_PRESETS}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        optionRender={renderGeoOption}
-                        tagRender={renderGeoTag}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayGeoSitePlaceholder')}
-                      />
-                    </Form.Item>
-                    {/* The mirror of the two lists above: same matcher syntax
-                        and the same presets, opposite destination. Placed
-                        between them and the IPv4 list because that is the order
-                        the rules are evaluated in — block first, then bypass. */}
-                    <Form.Item
-                      name="xray_direct_ips"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayDirectIps')}
-                          hint={t('settings.xrayDirectIpsHint')}
+                      <Form.Item
+                        name="xray_block_bittorrent"
+                        className="app-field-switch"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayBlockBittorrent')}
+                            hint={t('settings.xrayBlockBittorrentHint')}
+                          />
+                        }
+                        valuePropName="checked"
+                      >
+                        <RowSwitch />
+                      </Form.Item>
+                      <Form.Item
+                        name="xray_blocked_ips"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayBlockedIps')}
+                            hint={t('settings.xrayBlockedIpsHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          options={GEOIP_PRESETS}
+                          showSearch={{ optionFilterProp: 'label' }}
+                          optionRender={renderGeoOption}
+                          tagRender={renderGeoTag}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayGeoIpPlaceholder')}
                         />
-                      }
-                    >
-                      <Select
-                        mode="tags"
-                        options={GEOIP_PRESETS}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        optionRender={renderGeoOption}
-                        tagRender={renderGeoTag}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayGeoIpPlaceholder')}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      name="xray_direct_domains"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayDirectDomains')}
-                          hint={t('settings.xrayDirectDomainsHint')}
+                      </Form.Item>
+                      <Form.Item
+                        name="xray_blocked_domains"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayBlockedDomains')}
+                            hint={t('settings.xrayBlockedDomainsHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          options={GEOSITE_PRESETS}
+                          showSearch={{ optionFilterProp: 'label' }}
+                          optionRender={renderGeoOption}
+                          tagRender={renderGeoTag}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayGeoSitePlaceholder')}
                         />
-                      }
-                    >
-                      <Select
-                        mode="tags"
-                        options={GEOSITE_PRESETS}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        optionRender={renderGeoOption}
-                        tagRender={renderGeoTag}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayGeoSitePlaceholder')}
-                      />
-                    </Form.Item>
-                    <Form.Item
-                      name="xray_ipv4_domains"
-                      label={
-                        <FieldLabel
-                          title={t('settings.xrayIpv4Domains')}
-                          hint={t('settings.xrayIpv4DomainsHint')}
+                      </Form.Item>
+                      {/* The mirror of the two lists above: same matcher syntax
+                          and the same presets, opposite destination. Placed
+                          between them and the IPv4 list because that is the order
+                          the rules are evaluated in — block first, then bypass. */}
+                      <Form.Item
+                        name="xray_direct_ips"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayDirectIps')}
+                            hint={t('settings.xrayDirectIpsHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          options={GEOIP_PRESETS}
+                          showSearch={{ optionFilterProp: 'label' }}
+                          optionRender={renderGeoOption}
+                          tagRender={renderGeoTag}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayGeoIpPlaceholder')}
                         />
-                      }
-                    >
-                      <Select
-                        mode="tags"
-                        open={false}
-                        tokenSeparators={[',', ' ']}
-                        placeholder={t('settings.xrayListPlaceholder')}
-                        // Same chip renderer as the two lists above it. Without
-                        // it antd draws its own chip, 27.6px against their 21px,
-                        // so one field in the group wrapped on a different pitch
-                        // and clipped its last row against the shared height cap.
-                        tagRender={renderGeoTag}
-                      />
+                      </Form.Item>
+                      <Form.Item
+                        name="xray_direct_domains"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayDirectDomains')}
+                            hint={t('settings.xrayDirectDomainsHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          options={GEOSITE_PRESETS}
+                          showSearch={{ optionFilterProp: 'label' }}
+                          optionRender={renderGeoOption}
+                          tagRender={renderGeoTag}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayGeoSitePlaceholder')}
+                        />
+                      </Form.Item>
+                      <Form.Item
+                        name="xray_ipv4_domains"
+                        label={
+                          <FieldLabel
+                            title={t('settings.xrayIpv4Domains')}
+                            hint={t('settings.xrayIpv4DomainsHint')}
+                          />
+                        }
+                      >
+                        <Select
+                          mode="tags"
+                          open={false}
+                          tokenSeparators={[',', ' ']}
+                          placeholder={t('settings.xrayListPlaceholder')}
+                          // Same chip renderer as the two lists above it. Without
+                          // it antd draws its own chip, 27.6px against their 21px,
+                          // so one field in the group wrapped on a different pitch
+                          // and clipped its last row against the shared height cap.
+                          tagRender={renderGeoTag}
+                        />
+                      </Form.Item>
+                    </FieldGroup>
+                    {/* Where it went. These four lists are what the built-in
+                        rules are made of, so an operator editing them is the one
+                        most likely to look for the order here. */}
+                    <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
+                      {t('settings.rulesMovedHint')}
+                    </Typography.Text>
+                    {/* The table moved to its own page in the sidebar. Both
+                        fields stay registered here, hidden: they carry
+                        `#[serde(default)]` on the backend, so a settings save
+                        that omitted them would write an empty list over whatever
+                        the operator had — the rules would vanish on the next save
+                        of an unrelated field. Registered and untouched, they
+                        round-trip. */}
+                    <Form.Item name="xray_custom_rules" hidden>
+                      <HiddenField />
                     </Form.Item>
-                  </FieldGroup>
-                  {/* Where it went. These four lists are what the built-in
-                      rules are made of, so an operator editing them is the one
-                      most likely to look for the order here. */}
-                  <Typography.Text type="secondary" style={{ fontSize: 12.5 }}>
-                    {t('settings.rulesMovedHint')}
-                  </Typography.Text>
-                  {/* The table moved to its own page in the sidebar. Both
-                      fields stay registered here, hidden: they carry
-                      `#[serde(default)]` on the backend, so a settings save
-                      that omitted them would write an empty list over whatever
-                      the operator had — the rules would vanish on the next save
-                      of an unrelated field. Registered and untouched, they
-                      round-trip. */}
-                  <Form.Item name="xray_custom_rules" hidden>
-                    <HiddenField />
-                  </Form.Item>
-                  <Form.Item name="xray_rule_order" hidden>
-                    <HiddenField />
-                  </Form.Item>
-                  </>
-                ),
-              },
-              {
-                key: 'dns',
-                forceRender: true,
-                label: t('settings.xrayTabDns'),
-                icon: <GlobalOutlined />,
-                // The DNS tab's "поставить UseIP" button writes a field this
-                // tab owns, and `setFieldValue` updates antd's store without
-                // firing `onValuesChange` — so the fix landed and the save bar
-                // never appeared. Same recompute, reached directly.
-                children: (
-                  <DnsTab
-                    onExternalChange={() =>
-                      setDirty(differsFromSaved(form.getFieldsValue(true), xrayBaseline))
-                    }
-                  />
-                ),
-              },
-            ]}
-          />
-        </Form>
+                    <Form.Item name="xray_rule_order" hidden>
+                      <HiddenField />
+                    </Form.Item>
+                    </>
+                  ),
+                },
+                {
+                  key: 'dns',
+                  forceRender: true,
+                  label: t('settings.xrayTabDns'),
+                  icon: <GlobalOutlined />,
+                  // The DNS tab's "поставить UseIP" button writes a field this
+                  // tab owns, and `setFieldValue` updates antd's store without
+                  // firing `onValuesChange` — so the fix landed and the save bar
+                  // never appeared. Same recompute, reached directly.
+                  children: (
+                    <DnsTab
+                      onExternalChange={() =>
+                        setDirty(differsFromSaved(form.getFieldsValue(true), xrayBaseline))
+                      }
+                    />
+                  ),
+                },
+              ]}
+            />
+          </Form>
+        </div>
       )}
     </SectionFrame>
   );

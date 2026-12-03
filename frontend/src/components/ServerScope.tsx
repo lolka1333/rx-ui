@@ -25,6 +25,7 @@ import {
   ClusterOutlined,
   DownOutlined,
   HomeOutlined,
+  LoadingOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
@@ -38,6 +39,7 @@ import { useNav, type NavPage } from '@/stores/nav';
 import { useServerScope, type ScopedPage } from '@/stores/serverScope';
 import {
   ScopePageContext,
+  ScopeSwitchedContext,
   SwitchContext,
   ToolbarSlotContext,
   usePointAt,
@@ -90,12 +92,18 @@ export function ServerScoped({ page, children }: { page: ScopedPage; children: R
   });
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const toolbarSlot = useMemo(() => ({ slot, setSlot }), [slot]);
+  // For good once the first server is left, back to it included.
+  const [first] = useState(selected);
+  const [switched, setSwitched] = useState(false);
+  if (!switched && selected !== first) setSwitched(true);
   return (
     <ApiScopeContext.Provider value={scope}>
       <ScopePageContext.Provider value={page}>
         <SwitchContext.Provider value={state}>
           <ToolbarSlotContext.Provider value={toolbarSlot}>
-            <Fragment key={selected}>{children}</Fragment>
+            <ScopeSwitchedContext.Provider value={switched}>
+              <Fragment key={selected}>{children}</Fragment>
+            </ScopeSwitchedContext.Provider>
           </ToolbarSlotContext.Provider>
         </SwitchContext.Provider>
       </ScopePageContext.Provider>
@@ -179,11 +187,14 @@ export function ServerSwitch({
   nodes,
   value,
   onPick,
+  busy = false,
 }: {
   mode: 'edit' | 'filter';
   nodes: SwitchNode[];
   value: string;
   onPick: (id: string) => void;
+  /** A pick is on its way: the page still shows `value` meanwhile. */
+  busy?: boolean;
 }) {
   const { t } = useTranslation();
   const stateColor = useStateColor();
@@ -191,6 +202,11 @@ export function ServerSwitch({
   const [open, setOpen] = useState(false);
   const node = nodes.find((n) => n.id === value);
   const down = node?.status && node.status.state !== 'online' ? node.status : null;
+  const tail = busy ? (
+    <LoadingOutlined style={{ fontSize: 11 }} />
+  ) : (
+    <DownOutlined style={{ fontSize: 11 }} />
+  );
 
   return (
     // Unfolds rightward from the row's start. Where that runs out of room (a
@@ -230,7 +246,7 @@ export function ServerSwitch({
               · {meta(down)}
             </span>
           )}
-          <DownOutlined style={{ fontSize: 11 }} />
+          {tail}
         </button>
       ) : (
         <button type="button" className="app-scope-here">
@@ -240,7 +256,7 @@ export function ServerSwitch({
             <HomeOutlined style={{ fontSize: 16 }} />
           )}
           {value === ALL_SERVERS ? t('inbounds.scopeAll') : t('inbounds.thisServer')}
-          <DownOutlined style={{ fontSize: 11 }} />
+          {tail}
         </button>
       )}
     </Popover>
@@ -250,12 +266,14 @@ export function ServerSwitch({
 /** The switch in `ScopeToolbar`: a pick that would drop unsaved edits asks. */
 function ServerBar({ state }: { state: SwitchState }) {
   const pointAt = usePointAt();
+  const busy = useServerScope((s) => s.pending[state.page] !== null);
   return (
     <ServerSwitch
       mode="edit"
       nodes={state.nodes}
       value={state.selected}
-      onPick={(id) => pointAt(state.page, id)}
+      onPick={(id) => pointAt(state.page, id, { ahead: true })}
+      busy={busy}
     />
   );
 }

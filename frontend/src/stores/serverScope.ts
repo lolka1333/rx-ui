@@ -22,6 +22,12 @@ interface ServerScopeState {
    */
   dirty: Record<ScopedPage, boolean>;
   setDirty: (page: ScopedPage, dirty: boolean) => void;
+  /**
+   * The server a switch on the page is fetching ahead of switching to it (see
+   * `usePointAt`), or null. The page stays on its server meanwhile.
+   */
+  pending: Record<ScopedPage, string | null>;
+  setPending: (page: ScopedPage, server: string | null) => void;
 }
 
 export const useServerScope = create<ServerScopeState>((set) => ({
@@ -30,4 +36,7 @@ export const useServerScope = create<ServerScopeState>((set) => ({
   dirty: { outbounds: false, rules: false, xray: false },
   setDirty: (page, dirty) =>
     set((s) => (s.dirty[page] === dirty ? s : { dirty: { ...s.dirty, [page]: dirty } })),
+  pending: { outbounds: null, rules: null, xray: null },
+  setPending: (page, server) =>
+    set((s) => (s.pending[page] === server ? s : { pending: { ...s.pending, [page]: server } })),
 }));
