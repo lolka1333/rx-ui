@@ -179,7 +179,7 @@ async fn probe(
 /// `xray_test_url`, measuring the server's own steady-state latency (and exit IP
 /// when the endpoint echoes it) — the baseline to compare a relay against.
 /// `ipv4_only` binds an IPv4 source to mirror the `direct-ipv4` outbound
-/// (`domainStrategy: UseIPv4`). No xray involved.
+/// (`sockopt.domainStrategy: UseIPv4`). No xray involved.
 pub async fn test_direct(ipv4_only: bool, test_url: &str) -> OutboundTestResult {
     let mut builder = reqwest::Client::builder()
         .timeout(PROBE_TIMEOUT)

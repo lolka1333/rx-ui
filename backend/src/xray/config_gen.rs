@@ -35,10 +35,10 @@ use tokio::{fs, io::AsyncWriteExt, process::Command};
 ///     user uplink / downlink / online counters only when the policy
 ///     opt-in is set. Without these the `StatsService` RPCs return empty.
 ///   * a `direct` (freedom) outbound + a `blocked` (blackhole) outbound.
-///     Every dynamically-added inbound forwards through `direct`; the
-///     freedom `domainStrategy` is operator-configurable (`freedom_strategy`)
-///     so the egress can force IPv4/IPv6. `blocked` is the sink for the
-///     block rules below.
+///     Every dynamically-added inbound forwards through `direct`; how it
+///     resolves domains is operator-configurable (`freedom_strategy`, emitted
+///     as `sockopt.domainStrategy`) so the egress can force IPv4/IPv6.
+///     `blocked` is the sink for the block rules below.
 ///   * routing rules: the api-inbound pin (without it API calls fall through
 ///     to `direct` and bounce), then the operator's block / IPv4-force rules.
 ///     The routing block's `domainStrategy` (`routing_strategy`) decides
@@ -302,13 +302,24 @@ const PRIVATE_IP_RANGES: &[&str] = &[
     "ff00::/8",
 ];
 
+/// A freedom outbound resolving domains by `strategy`.
+///
+/// Through `sockopt`, not freedom's own `settings.domainStrategy`: since
+/// v26.9.9 freedom reads the strategy from `sockopt.domainStrategy` only. The
+/// old key still loads, moved there with a deprecation warning on every start,
+/// and is going away. `AsIs` is the default and needs no sockopt at all.
+fn freedom_outbound(tag: &str, strategy: &str) -> Value {
+    let mut out = json!({ "tag": tag, "protocol": "freedom" });
+    let strategy = strategy.trim();
+    if !strategy.is_empty() && !strategy.eq_ignore_ascii_case("AsIs") {
+        out["streamSettings"] = json!({ "sockopt": { "domainStrategy": strategy } });
+    }
+    out
+}
+
 /// The `direct` (freedom) egress every inbound forwards through by default.
 fn build_direct_outbound(s: &BootstrapSettings) -> Value {
-    let mut direct = json!({
-        "tag": TAG_DIRECT,
-        "protocol": "freedom",
-        "settings": { "domainStrategy": s.freedom_strategy }
-    });
+    let mut direct = freedom_outbound(TAG_DIRECT, &s.freedom_strategy);
     let allow: Vec<&str> = s
         .freedom_allow_private
         .iter()
@@ -443,11 +454,7 @@ pub fn build_bootstrap_config(s: &BootstrapSettings) -> Value {
         json!({ "tag": TAG_DNS_OUT, "protocol": "dns" }),
     ];
     if needs_ipv4 {
-        outbounds.push(json!({
-            "tag": TAG_DIRECT_IPV4,
-            "protocol": "freedom",
-            "settings": { "domainStrategy": "UseIPv4" }
-        }));
+        outbounds.push(freedom_outbound(TAG_DIRECT_IPV4, "UseIPv4"));
     }
 
     // First-match-wins evaluation order (shared with the proto hot-apply path
@@ -1243,6 +1250,48 @@ mod tests {
         assert_eq!(rules[2]["network"], "tcp,udp");
     }
 
+    /// The strategy goes where v26.9.9+ freedom reads it. Its own
+    /// `settings.domainStrategy` would be moved there anyway, with a
+    /// deprecation warning in the log on every start.
+    #[test]
+    fn freedom_strategy_is_emitted_as_sockopt() {
+        let mut s = base(vec![], vec![]);
+        s.freedom_strategy = "ForceIP".into();
+        s.ipv4_domains = vec!["geosite:netflix".into()];
+        let cfg = build_bootstrap_config(&s);
+        let outbounds = cfg["outbounds"].as_array().unwrap();
+        let by_tag = |tag: &str| outbounds.iter().find(|o| o["tag"] == tag).unwrap();
+        for (tag, strategy) in [(TAG_DIRECT, "ForceIP"), (TAG_DIRECT_IPV4, "UseIPv4")] {
+            let o = by_tag(tag);
+            assert_eq!(
+                o["streamSettings"]["sockopt"]["domainStrategy"], strategy,
+                "{tag}"
+            );
+            assert!(
+                o["settings"]["domainStrategy"].is_null(),
+                "{tag}: legacy key"
+            );
+        }
+    }
+
+    /// `AsIs` is xray's default: no sockopt for it, so a plain setup's
+    /// `direct` stays the bare outbound it always was.
+    #[test]
+    fn freedom_as_is_emits_no_sockopt() {
+        for strategy in ["AsIs", "asis", ""] {
+            let mut s = base(vec![], vec![]);
+            s.freedom_strategy = strategy.into();
+            let cfg = build_bootstrap_config(&s);
+            let direct = &cfg["outbounds"][0];
+            assert_eq!(direct["tag"], TAG_DIRECT);
+            assert!(direct.get("streamSettings").is_none(), "{strategy:?}");
+            assert!(
+                direct["settings"]["domainStrategy"].is_null(),
+                "{strategy:?}"
+            );
+        }
+    }
+
     /// A list of nothing but blanks is not a list: it must leave the core's
     /// default whole rather than emit an empty `finalRules` array, which
     /// would still count as "the handler has rules" for
@@ -1312,7 +1361,9 @@ mod tests {
         r3.local_os = vec!["linux".into(), "windows".into()];
 
         let s = BootstrapSettings {
-            freedom_strategy: "AsIs".into(),
+            // Not the default, so `direct` carries a sockopt next to its
+            // finalRules, as on a server that forces the address family.
+            freedom_strategy: "ForceIP".into(),
             routing_strategy: "IPIfNonMatch".into(),
             block_bittorrent: true,
             blocked_ips: vec!["geoip:cn".into(), "192.168.0.0/16".into()],
@@ -1343,11 +1394,18 @@ mod tests {
             cmd.env("XRAY_LOCATION_ASSET", assets);
         }
         let out = cmd.output().expect("failed to run xray");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.success(),
-            "xray rejected the generated config:\nSTDOUT: {}\nSTDERR: {}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
+            "xray rejected the generated config:\nSTDOUT: {stdout}\nSTDERR: {stderr}",
+        );
+        // Accepted is not enough: a key the core has moved on from still loads,
+        // with a warning on every start, until the release that drops it.
+        let log = format!("{stdout}{stderr}");
+        assert!(
+            !log.contains("deprecated") && !log.contains("migrated"),
+            "the generated config uses a key the core has deprecated:\n{log}",
         );
     }
 
