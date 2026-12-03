@@ -60,3 +60,5 @@
 @import './styles/status.css';
 /* Nodes page: the row's expand toggle and the "newer xray" mark. */
 @import './styles/nodes.css';
+/* The server picker on the pages that edit a node's settings too. */
+@import './styles/server-scope.css';

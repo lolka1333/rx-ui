@@ -48,8 +48,9 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// rows, an xray restart on the node. Connecting is still bounded by
 /// [`PROBE_TIMEOUT`], so a dead node fails as fast as on a list.
 const ACTION_TIMEOUT: Duration = Duration::from_secs(30);
-/// An xray install on the node: the node downloads the release from GitHub
-/// (some 30 MB) before it answers, which on a slow route takes minutes.
+/// An xray install or a geofile update on the node: the node downloads the
+/// release from GitHub (some 30 MB) or the lists (some 40 MB) before it
+/// answers, which on a slow route takes minutes.
 const INSTALL_TIMEOUT: Duration = Duration::from_mins(5);
 const NAME_MAX: usize = 64;
 

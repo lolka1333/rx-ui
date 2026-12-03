@@ -21,6 +21,11 @@ use axum::{
 
 pub const HEADER: &str = "x-data-rev";
 
+/// A node's own count, on an answer passed through from it (`HEADER` there is
+/// this panel's). A page here showing a node's settings learns from it of a
+/// change made on the node itself.
+pub const NODE_HEADER: &str = "x-node-data-rev";
+
 /// The count and the run it belongs to. Cheap to clone; every clone shares the
 /// one count, so a router rebuilt for a new URL prefix keeps counting on.
 #[derive(Clone)]

@@ -5,6 +5,7 @@
 import type { FormInstance } from 'antd';
 import type { QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { useApiScope } from '@/api/scope';
 
 export interface DirtyHandle {
   saving: boolean;
@@ -77,6 +78,17 @@ export function useSectionDirtyPublish<V>({
   useEffect(() => {
     saveRef.current = mutation.mutateAsync;
   });
+  // The server whose settings the section edits (see `ServerScoped`).
+  const settingsKey = useApiScope().key('panel-settings');
+  const settingsKeyRef = useRef(settingsKey);
+  useEffect(() => {
+    settingsKeyRef.current = settingsKey;
+  });
+
+  // A section unmounted with edits in it (the Xray settings switched to
+  // another server) takes its handle with it: the bar would otherwise go on
+  // offering to save a form that is no longer there.
+  useEffect(() => () => onDirtyChange(null), [onDirtyChange]);
 
   useEffect(() => {
     onDirtyChange(
@@ -87,7 +99,7 @@ export function useSectionDirtyPublish<V>({
               form
                 .validateFields()
                 .then((v) => saveRef.current(v))
-                .then(() => qc.invalidateQueries({ queryKey: ['panel-settings'] }))
+                .then(() => qc.invalidateQueries({ queryKey: settingsKeyRef.current }))
                 .then(() => undefined)
                 .catch(() => undefined),
             onDiscard: () => {

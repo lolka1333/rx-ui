@@ -22,6 +22,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { useApiScope } from '@/api/scope';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError } from '@/components/LoadState';
@@ -61,10 +62,13 @@ export function GeofilesPanel() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  // This panel's geofiles, or a node's (the updates dialog opened on it).
+  const scope = useApiScope();
+  const panelKey = scope.key('geofiles');
 
   const panelQ = useQuery<GeoPanel>({
-    queryKey: ['geofiles'],
-    queryFn: async () => (await apiClient.get<GeoPanel>('/xray/geofiles')).data,
+    queryKey: panelKey,
+    queryFn: async () => (await apiClient.get<GeoPanel>(`${scope.base}/xray/geofiles`)).data,
   });
   const state = useLoadState([panelQ]);
   const data = panelQ.data;
@@ -93,9 +97,9 @@ export function GeofilesPanel() {
       custom_geoip_url: string;
       custom_geosite_url: string;
       auto_update: boolean;
-    }) => (await apiClient.put<GeoPanel>('/xray/geofiles', body)).data,
+    }) => (await apiClient.put<GeoPanel>(`${scope.base}/xray/geofiles`, body)).data,
     onSuccess: (d) => {
-      qc.setQueryData(['geofiles'], d);
+      qc.setQueryData(panelKey, d);
       setDraft(null);
       message.success(t('xrayUpdates.geoSaved'));
     },
@@ -108,12 +112,12 @@ export function GeofilesPanel() {
     // carried on working. Same override the binary install uses.
     mutationFn: async () =>
       (
-        await apiClient.post<GeoUpdateResult>('/xray/geofiles/update', undefined, {
+        await apiClient.post<GeoUpdateResult>(`${scope.base}/xray/geofiles/update`, undefined, {
           timeout: 10 * 60_000,
         })
       ).data,
     onSuccess: (r) => {
-      qc.invalidateQueries({ queryKey: ['geofiles'] });
+      qc.invalidateQueries({ queryKey: panelKey });
       if (!r.changed) {
         message.info(t('xrayUpdates.geoAlreadyCurrent'));
       } else if (r.restarted) {

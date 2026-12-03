@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createRevTracker, isWrite } from './dataRev';
+import { createRevTracker, isWrite, nodeOfUrl } from './dataRev';
 
 describe('createRevTracker', () => {
   it('takes the first answer as the mark', () => {
@@ -72,5 +72,21 @@ describe('isWrite', () => {
     expect(isWrite('PATCH')).toBe(true);
     expect(isWrite('put')).toBe(true);
     expect(isWrite('delete')).toBe(true);
+  });
+});
+
+describe('nodeOfUrl', () => {
+  it('names the node a passed-through call went to', () => {
+    expect(nodeOfUrl('/nodes/533e-4b/api/outbounds')).toBe('533e-4b');
+    expect(nodeOfUrl('nodes/n1/api/settings/panel')).toBe('n1');
+    expect(nodeOfUrl('/nodes/n%201/api/health')).toBe('n 1');
+  });
+
+  it('is null for the calls this panel answers itself', () => {
+    expect(nodeOfUrl('/outbounds')).toBeNull();
+    expect(nodeOfUrl('/nodes')).toBeNull();
+    expect(nodeOfUrl('/nodes/inbounds')).toBeNull();
+    expect(nodeOfUrl('/nodes/n1/check')).toBeNull();
+    expect(nodeOfUrl(undefined)).toBeNull();
   });
 });

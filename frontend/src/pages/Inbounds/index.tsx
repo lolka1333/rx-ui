@@ -36,6 +36,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
+import { ApiScopeContext, scopeFor } from '@/api/scope';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
 import { useClientsFilter } from '@/stores/clientsFilter';
@@ -326,6 +327,18 @@ export function Inbounds() {
   const handleEditingChange = useCallback((next: Inbound) => {
     setEditing((prev) => (prev ? { ...next, key: prev.key, node: prev.node } : null));
   }, []);
+
+  // The server the open form is for, for what the form asks of its server by
+  // itself (which masks its build runs; see `@/api/scope`).
+  const formNodeId = editing ? editing.node?.id : createOn === THIS_SERVER ? undefined : createOn;
+  const formNodeName = editing
+    ? editing.node?.name
+    : servers.find((s) => s.id === createOn)?.name;
+  const formScope = useMemo(
+    () =>
+      scopeFor(formNodeId === undefined ? null : { id: formNodeId, name: formNodeName ?? '' }),
+    [formNodeId, formNodeName],
+  );
 
   // The form's `initialValues` are read once on mount. To switch between
   // create-defaults and edit-record-values we re-mount the form via a `key`
@@ -623,14 +636,16 @@ export function Inbounds() {
             />
           </div>
         )}
-        <InboundForm
-          formKey={formKey}
-          form={form}
-          editing={editing}
-          onFinish={handleFinish}
-          onEditingChange={handleEditingChange}
-          apiBase={apiBase(editing)}
-        />
+        <ApiScopeContext.Provider value={formScope}>
+          <InboundForm
+            formKey={formKey}
+            form={form}
+            editing={editing}
+            onFinish={handleFinish}
+            onEditingChange={handleEditingChange}
+            apiBase={apiBase(editing)}
+          />
+        </ApiScopeContext.Provider>
       </Modal>
     </div>
   );

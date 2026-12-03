@@ -24,6 +24,9 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
+import { ScopeToolbar, ServerScoped } from '@/components/ServerScope';
+import { useScopeDirty } from '@/components/serverScopeHooks';
+import { useApiScope } from '@/api/scope';
 import { RoutingRulesField } from '@/components/RoutingRulesField';
 import { reportRouting, type RoutingApplyResult } from '@/lib/routingReport';
 import { activeSystemTokens, deriveRuleOrder } from '@/lib/ruleOrder';
@@ -80,11 +83,24 @@ function HiddenField() {
 }
 
 export function Rules() {
+  return (
+    <ServerScoped page="rules">
+      <RulesOfServer />
+    </ServerScoped>
+  );
+}
+
+/** The page for the server picked above it (see `ServerScoped`). */
+function RulesOfServer() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
+  // This panel's rules, or a node's: the same two settings fields either way.
+  const scope = useApiScope();
+  const settingsKey = scope.key('panel-settings');
   const [form] = Form.useForm<RulesFormValues>();
   const [dirty, setDirty] = useState(false);
+  useScopeDirty(dirty);
   // Set by a save the core took live. xray picks a route once, when a
   // connection opens, so those rules reach new connections only — a browser
   // tab keeps reusing the one it already has. The strip below says so and
@@ -92,8 +108,8 @@ export function Rules() {
   const [appliedNote, setAppliedNote] = useState(false);
 
   const query = useQuery<PanelSettings>({
-    queryKey: ['panel-settings'],
-    queryFn: async () => (await apiClient.get<PanelSettings>('/settings/panel')).data,
+    queryKey: settingsKey,
+    queryFn: async () => (await apiClient.get<PanelSettings>(`${scope.base}/settings/panel`)).data,
   });
   const page = useLoadState([query]);
   const data = query.data;
@@ -117,8 +133,8 @@ export function Rules() {
       // fields the response does not — `panel_tls_key` and `sub_key_pem` are
       // never echoed back. Both are "keep what is stored" when sent empty,
       // which is what an absent field deserialises to.
-      const fresh = (await apiClient.get<PanelSettings>('/settings/panel')).data;
-      const res = await apiClient.put<RoutingApplyResult>('/settings/panel', {
+      const fresh = (await apiClient.get<PanelSettings>(`${scope.base}/settings/panel`)).data;
+      const res = await apiClient.put<RoutingApplyResult>(`${scope.base}/settings/panel`, {
         ...fresh,
         xray_custom_rules: v.xray_custom_rules,
         xray_rule_order: v.xray_rule_order,
@@ -127,7 +143,7 @@ export function Rules() {
     },
     onSuccess: async (routing) => {
       setDirty(false);
-      await qc.invalidateQueries({ queryKey: ['panel-settings'] });
+      await qc.invalidateQueries({ queryKey: settingsKey });
       // The response says what happened to the LIVE router, and this page is
       // the one whose every save is a routing change. `reportRouting` owns
       // both messages worth having — the rules did not reach the core, or they
@@ -151,10 +167,12 @@ export function Rules() {
   // Every client reconnects, and on reconnecting each connection is routed by
   // the rules that are live now.
   const restart = useMutation({
-    mutationFn: async () => apiClient.post('/xray/restart'),
+    mutationFn: async () => apiClient.post(`${scope.base}/xray/restart`),
     onSuccess: async () => {
       setAppliedNote(false);
-      await qc.invalidateQueries({ queryKey: ['dashboard-overview'] });
+      // Where the xray state is shown: the sidebar for this panel's, the nodes
+      // list for a node's.
+      await qc.invalidateQueries({ queryKey: scope.node ? ['nodes'] : ['dashboard-overview'] });
       message.success(t('settings.rulesRestartedAll'));
     },
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('settings.xrayRestartError')),
@@ -163,120 +181,129 @@ export function Rules() {
 
   // The house pattern: nothing on screen until the row has arrived, then the
   // whole page fades in as one piece.
+  // The server switch stays up in every state (see `ScopeToolbar`).
   if (page.blocked) {
-    return null;
+    return <ScopeToolbar />;
   }
   if (page.failed) {
-    return <LoadError state={page} />;
+    return (
+      <>
+        <ScopeToolbar />
+        <LoadError state={page} />
+      </>
+    );
   }
 
   return (
-    <div className="app-content-reveal">
-      <LoadStale state={page} />
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={baseline ?? undefined}
-        onValuesChange={() => {
-          // Against the saved state, not "something was touched": moving a
-          // rule and moving it back, or flipping a switch twice, leaves nothing
-          // to save and must not leave the bar up.
-          setDirty(
-            baseline === null ||
-              differsFromSaved(
-                savedShape(form.getFieldsValue(true) as RulesFormValues),
-                savedShape(baseline),
-              ),
-          );
-          setAppliedNote(false);
-        }}
-      >
-        <Form.Item name="xray_custom_rules" noStyle>
-          <RoutingRulesField />
-        </Form.Item>
-        {/* Registered so the table can watch it and the save can carry it. The
-            six context fields below are registered for the same reason — they
-            are read, never written, and they must not reach the payload. */}
-        <Form.Item name="xray_rule_order" hidden>
-          <HiddenField />
-        </Form.Item>
-        <div style={{ display: 'none' }}>
-          <Form.Item name="xray_block_bittorrent" valuePropName="checked">
+    <>
+      <ScopeToolbar />
+      <div className="app-content-reveal">
+        <LoadStale state={page} />
+        <Form
+          form={form}
+          layout="vertical"
+          initialValues={baseline ?? undefined}
+          onValuesChange={() => {
+            // Against the saved state, not "something was touched": moving a
+            // rule and moving it back, or flipping a switch twice, leaves nothing
+            // to save and must not leave the bar up.
+            setDirty(
+              baseline === null ||
+                differsFromSaved(
+                  savedShape(form.getFieldsValue(true) as RulesFormValues),
+                  savedShape(baseline),
+                ),
+            );
+            setAppliedNote(false);
+          }}
+        >
+          <Form.Item name="xray_custom_rules" noStyle>
+            <RoutingRulesField />
+          </Form.Item>
+          {/* Registered so the table can watch it and the save can carry it. The
+              six context fields below are registered for the same reason — they
+              are read, never written, and they must not reach the payload. */}
+          <Form.Item name="xray_rule_order" hidden>
             <HiddenField />
           </Form.Item>
-          <Form.Item name="xray_blocked_ips">
-            <HiddenField />
-          </Form.Item>
-          <Form.Item name="xray_blocked_domains">
-            <HiddenField />
-          </Form.Item>
-          <Form.Item name="xray_direct_ips">
-            <HiddenField />
-          </Form.Item>
-          <Form.Item name="xray_direct_domains">
-            <HiddenField />
-          </Form.Item>
-          <Form.Item name="xray_ipv4_domains">
-            <HiddenField />
-          </Form.Item>
-        </div>
-      </Form>
+          <div style={{ display: 'none' }}>
+            <Form.Item name="xray_block_bittorrent" valuePropName="checked">
+              <HiddenField />
+            </Form.Item>
+            <Form.Item name="xray_blocked_ips">
+              <HiddenField />
+            </Form.Item>
+            <Form.Item name="xray_blocked_domains">
+              <HiddenField />
+            </Form.Item>
+            <Form.Item name="xray_direct_ips">
+              <HiddenField />
+            </Form.Item>
+            <Form.Item name="xray_direct_domains">
+              <HiddenField />
+            </Form.Item>
+            <Form.Item name="xray_ipv4_domains">
+              <HiddenField />
+            </Form.Item>
+          </div>
+        </Form>
 
-      {/* The same bar the settings page raises, for the same reason: the table
-          edits in place and nothing else on the page says the change is not
-          stored yet. After a live save it stays up as a note about the
-          connections already open. */}
-      <div
-        className={`app-settings-dirtybar${dirty || noteShown ? ' is-visible' : ''}${
-          noteShown ? ' is-note' : ''
-        }`}
-        role="region"
-        aria-live="polite"
-      >
-        {noteShown ? (
-          <div className="app-settings-dirtybar-inner">
-            <span className="app-settings-dirtybar-dot" aria-hidden="true" />
-            <Typography.Text
-              className="app-settings-dirtybar-text"
-              style={{ flex: '1 1 auto', minWidth: 0 }}
-              title={t('settings.rulesAppliedNewHint')}
-            >
-              {t('settings.rulesAppliedNew')}
-            </Typography.Text>
-            <Button
-              type="primary"
-              icon={<ReloadOutlined />}
-              onClick={() => restart.mutate()}
-              loading={restart.isPending}
-            >
-              {t('settings.rulesRestartNow')}
-            </Button>
-            <Button
-              type="text"
-              icon={<CloseOutlined />}
-              aria-label={t('common.close')}
-              onClick={() => setAppliedNote(false)}
-              disabled={restart.isPending}
-            />
-          </div>
-        ) : (
-          <div className="app-settings-dirtybar-inner">
-            <span className="app-settings-dirtybar-dot" aria-hidden="true" />
-            <Typography.Text
-              className="app-settings-dirtybar-text"
-              style={{ flex: '1 1 auto', minWidth: 0 }}
-            >
-              {t('settings.dirtyHint')}
-            </Typography.Text>
-            <Button onClick={discard} disabled={mutation.isPending}>
-              {t('settings.discard')}
-            </Button>
-            <Button type="primary" onClick={() => mutation.mutate()} loading={mutation.isPending}>
-              {t('settings.save')}
-            </Button>
-          </div>
-        )}
+        {/* The same bar the settings page raises, for the same reason: the table
+            edits in place and nothing else on the page says the change is not
+            stored yet. After a live save it stays up as a note about the
+            connections already open. */}
+        <div
+          className={`app-settings-dirtybar${dirty || noteShown ? ' is-visible' : ''}${
+            noteShown ? ' is-note' : ''
+          }`}
+          role="region"
+          aria-live="polite"
+        >
+          {noteShown ? (
+            <div className="app-settings-dirtybar-inner">
+              <span className="app-settings-dirtybar-dot" aria-hidden="true" />
+              <Typography.Text
+                className="app-settings-dirtybar-text"
+                style={{ flex: '1 1 auto', minWidth: 0 }}
+                title={t('settings.rulesAppliedNewHint')}
+              >
+                {t('settings.rulesAppliedNew')}
+              </Typography.Text>
+              <Button
+                type="primary"
+                icon={<ReloadOutlined />}
+                onClick={() => restart.mutate()}
+                loading={restart.isPending}
+              >
+                {t('settings.rulesRestartNow')}
+              </Button>
+              <Button
+                type="text"
+                icon={<CloseOutlined />}
+                aria-label={t('common.close')}
+                onClick={() => setAppliedNote(false)}
+                disabled={restart.isPending}
+              />
+            </div>
+          ) : (
+            <div className="app-settings-dirtybar-inner">
+              <span className="app-settings-dirtybar-dot" aria-hidden="true" />
+              <Typography.Text
+                className="app-settings-dirtybar-text"
+                style={{ flex: '1 1 auto', minWidth: 0 }}
+              >
+                {t('settings.dirtyHint')}
+              </Typography.Text>
+              <Button onClick={discard} disabled={mutation.isPending}>
+                {t('settings.discard')}
+              </Button>
+              <Button type="primary" onClick={() => mutation.mutate()} loading={mutation.isPending}>
+                {t('settings.save')}
+              </Button>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

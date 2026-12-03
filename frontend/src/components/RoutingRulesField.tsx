@@ -50,9 +50,12 @@ import {
   type CSSProperties,
   type DragEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { useApiScope } from '@/api/scope';
+import { useToolbarSlot } from '@/components/serverScopeHooks';
 import { apiErrorMessage } from '@/api/errors';
 import {
   BUILTIN_OUTBOUND_TAGS,
@@ -352,13 +355,16 @@ export function RoutingRulesField({
     return () => ro.disconnect();
   }, []);
   const rules = value ?? [];
+  // The server whose rules these are: its outbounds, inbounds and users are
+  // what the pickers offer, and a WARP tunnel added here is added there.
+  const scope = useApiScope();
   // Enabled custom outbound tags become additional rule targets — the backend's
   // `valid_rule_targets` does the same (reserved ∪ enabled outbound tags). A
   // disabled or deleted outbound drops out of the picker; a rule still pointing
   // at it keeps the raw tag (shown, but no longer offered).
   const { data: customOutbounds = [] } = useQuery<CustomOutbound[]>({
-    queryKey: ['outbounds'],
-    queryFn: async () => (await apiClient.get<CustomOutbound[]>('/outbounds')).data,
+    queryKey: scope.key('outbounds'),
+    queryFn: async () => (await apiClient.get<CustomOutbound[]>(`${scope.base}/outbounds`)).data,
   });
   // Register a Cloudflare WARP tunnel and put it in the outbound list. The
   // panel only does the part the operator cannot — generate the keys and talk
@@ -380,10 +386,13 @@ export function RoutingRulesField({
         tunnel: tunnel === 'wireguard' ? 'wireguard' : 'masque',
         http2: tunnel === 'masque-h2',
       };
-      const { data: warp } = await apiClient.post<CustomOutbound>('/outbounds/warp', request);
-      const { data: current } = await apiClient.get<CustomOutbound[]>('/outbounds');
-      await apiClient.put('/outbounds', [...current, warp]);
-      await qc.invalidateQueries({ queryKey: ['outbounds'] });
+      const { data: warp } = await apiClient.post<CustomOutbound>(
+        `${scope.base}/outbounds/warp`,
+        request,
+      );
+      const { data: current } = await apiClient.get<CustomOutbound[]>(`${scope.base}/outbounds`);
+      await apiClient.put(`${scope.base}/outbounds`, [...current, warp]);
+      await qc.invalidateQueries({ queryKey: scope.key('outbounds') });
       if (services.length > 0) {
         // One rule, not one per service: they all go to the same place, and a
         // rule per service would bury the list under a click. Splitting it
@@ -418,12 +427,12 @@ export function RoutingRulesField({
   // usually wants to choose an existing one, not retype it. The Selects stay
   // mode="tags" so free entry (geo / advanced) still works.
   const { data: inbounds = [] } = useQuery<Inbound[]>({
-    queryKey: ['inbounds'],
-    queryFn: async () => (await apiClient.get<Inbound[]>('/inbounds')).data,
+    queryKey: scope.key('inbounds'),
+    queryFn: async () => (await apiClient.get<Inbound[]>(`${scope.base}/inbounds`)).data,
   });
   const { data: clients = [] } = useQuery<Client[]>({
-    queryKey: ['clients-global', null],
-    queryFn: async () => (await apiClient.get<Client[]>('/clients')).data,
+    queryKey: scope.key('clients-global', null),
+    queryFn: async () => (await apiClient.get<Client[]>(`${scope.base}/clients`)).data,
   });
   const inboundTagOptions = useMemo(
     () => inbounds.map((i) => ({ value: i.tag, label: i.tag })),
@@ -801,32 +810,43 @@ export function RoutingRulesField({
    *  offering the gesture would only mislead) and the tail has nowhere to go. */
   const draggable = (r: Row) => r.kind === 'rule' || (r.kind === 'sys' && r.tok !== 'api');
 
+  const toolbarSlot = useToolbarSlot();
+  const actions = (
+    <>
+      {/* A rule needs somewhere to send traffic, and this is the one exit a
+          server can grow without owning a second server — so it is offered
+          here, beside the rules, rather than only on the outbounds page. */}
+      <Tooltip title={t('settings.warpHint')}>
+        <Button
+          icon={<CloudOutlined />}
+          onClick={() => {
+            setWarpKey((k) => k + 1);
+            setWarpOpen(true);
+          }}
+        >
+          {t('settings.warpAdd')}
+        </Button>
+      </Tooltip>
+      <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+        {t('settings.rulesAdd')}
+      </Button>
+    </>
+  );
+
   return (
     <section className="app-rt-section">
       {/* Actions only, right-aligned, the way the other list pages open.
           A line saying the rules are read top to bottom and the first match
           wins used to sit at the left of it — which the table already says
           twice: the "№" column IS the evaluation order, and the last row is
-          "everything that did not match". */}
-      <div className="app-rt-toolbar">
-        {/* A rule needs somewhere to send traffic, and this is the one exit a
-            server can grow without owning a second server — so it is offered
-            here, beside the rules, rather than only on the outbounds page. */}
-        <Tooltip title={t('settings.warpHint')}>
-          <Button
-            icon={<CloudOutlined />}
-            onClick={() => {
-              setWarpKey((k) => k + 1);
-              setWarpOpen(true);
-            }}
-          >
-            {t('settings.warpAdd')}
-          </Button>
-        </Tooltip>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-          {t('settings.rulesAdd')}
-        </Button>
-      </div>
+          "everything that did not match".
+          Beside the server switch when it is up: as a row of their own under
+          it, the switch sat alone on a line with the whole width to spare. */}
+      {toolbarSlot ? (
+        createPortal(actions, toolbarSlot)
+      ) : (
+        <div className="app-rt-toolbar">{actions}</div>
+      )}
 
       <Table<Row>
         rowKey="key"

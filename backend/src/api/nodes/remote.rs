@@ -17,8 +17,9 @@
 //! there and the node ids through [`assign`].
 //!
 //! What is the node's as a whole rather than one client's (its inbounds,
-//! outbounds, routing, xray) is reached through [`passthrough`]: the node's own API as it
-//! is, for screens here that set something up on both servers at once.
+//! outbounds, routing, xray) is reached through [`passthrough`]: the node's own
+//! API as it is, for the pages here that edit a node's settings as they edit
+//! this panel's, and for screens that set something up on both at once.
 
 use super::terms::Terms;
 use crate::{
@@ -447,7 +448,7 @@ async fn forward_to_node(
     let body = axum::body::to_bytes(body, FORWARD_BODY_MAX)
         .await
         .map_err(|e| AppError::BadRequest(format!("request body: {e}")))?;
-    let (status, bytes) = relay(
+    let Relayed { status, bytes, .. } = relay(
         &node,
         parts.method.clone(),
         &format!("/clients/{rid}{suffix}"),
@@ -487,8 +488,9 @@ async fn forward_to_node(
 /// what the node answers comes back as it is, ids and all. For screens here
 /// that set something up on a node as a whole (a reverse pair: a client and a
 /// rule on one side, an outbound on the other, xray restarted on both), for
-/// the node's inbounds on the Inbounds page, and for the node's xray itself:
-/// its version, a restart.
+/// the node's inbounds, outbounds, rules and Xray settings on the pages that
+/// show this panel's, and for the node's xray itself: its version, a restart,
+/// its geofiles.
 pub async fn passthrough(
     _user: AuthUser,
     State(state): State<AppState>,
@@ -508,33 +510,53 @@ pub async fn passthrough(
         .await
         .map_err(|e| AppError::BadRequest(format!("request body: {e}")))?;
     let writes = parts.method != Method::GET;
-    let (status, bytes) = relay(&node, parts.method, &path, parts.uri.query(), body).await?;
+    let Relayed {
+        status,
+        bytes,
+        data_rev,
+    } = relay(&node, parts.method, &path, parts.uri.query(), body).await?;
     if writes && status.is_success() {
         // A client made there shows on the Clients page now, not a beat later.
         if let Err(e) = refresh(&state, &node).await {
             tracing::debug!("node {}: re-read after a change failed: {e:#}", node.url);
         }
     }
-    respond(status, bytes.to_vec())
+    let mut response = respond(status, bytes.to_vec())?;
+    // The node's count, under a name of its own: this panel stamps its own
+    // count over `x-data-rev` on the way out.
+    if let Some(rev) = data_rev {
+        response
+            .headers_mut()
+            .insert(crate::api::data_rev::NODE_HEADER, rev);
+    }
+    Ok(response)
+}
+
+/// What a node answered to a call passed on to it.
+struct Relayed {
+    status: StatusCode,
+    bytes: axum::body::Bytes,
+    /// Its count of changes (`data_rev`), when it is a panel that keeps one.
+    data_rev: Option<header::HeaderValue>,
 }
 
 /// One call passed on to a node's API (`path` is under its `/api`), with the
-/// node's key; its status and body back. A refused key is an error here, never
-/// a 401 to the browser: that means "your session is gone" and would log the
-/// operator out of THIS panel.
+/// node's key; its answer back. A refused key is an error here, never a 401 to
+/// the browser: that means "your session is gone" and would log the operator
+/// out of THIS panel.
 async fn relay(
     node: &NodeAccess,
     method: Method,
     path: &str,
     query: Option<&str>,
     body: axum::body::Bytes,
-) -> AppResult<(StatusCode, axum::body::Bytes)> {
+) -> AppResult<Relayed> {
     let query = query.map_or_else(String::new, |q| format!("?{q}"));
     let mut request = super::action_client(node.insecure())
         .map_err(|e| AppError::Internal(anyhow::anyhow!("http client: {e}")))?
         .request(method, format!("{}/api{path}{query}", node.url))
         .bearer_auth(&node.api_key);
-    if path == "/xray/install" {
+    if slow(path) {
         request = request.timeout(super::INSTALL_TIMEOUT);
     }
     if !body.is_empty() {
@@ -544,11 +566,22 @@ async fn relay(
     }
     let resp = request.send().await.map_err(|e| unreachable(node, &e))?;
     let status = resp.status();
+    let data_rev = resp.headers().get(crate::api::data_rev::HEADER).cloned();
     let bytes = resp.bytes().await.map_err(|e| unreachable(node, &e))?;
     if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
         return Err(key_refused(node));
     }
-    Ok((status, bytes))
+    Ok(Relayed {
+        status,
+        bytes,
+        data_rev,
+    })
+}
+
+/// Calls the node answers only once a download is done: an xray release, or
+/// the geofiles (two lists of some 20 MB, then a restart).
+fn slow(path: &str) -> bool {
+    matches!(path, "/xray/install" | "/xray/geofiles/update")
 }
 
 fn respond(status: StatusCode, body: Vec<u8>) -> AppResult<Response> {
@@ -847,6 +880,15 @@ async fn send(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_get_the_long_timeout() {
+        assert!(slow("/xray/install"));
+        assert!(slow("/xray/geofiles/update"));
+        assert!(!slow("/xray/geofiles"));
+        assert!(!slow("/xray/restart"));
+        assert!(!slow("/outbounds"));
+    }
 
     #[test]
     fn composite_ids_round_trip() {

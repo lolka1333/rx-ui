@@ -24,6 +24,8 @@ import {
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
+  ApiOutlined,
+  BranchesOutlined,
   CheckOutlined,
   CloudDownloadOutlined,
   CloudServerOutlined,
@@ -34,6 +36,7 @@ import {
   MoreOutlined,
   PlusOutlined,
   ReloadOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -57,6 +60,7 @@ import { fmtBytes } from '@/lib/format';
 import { compareXrayTags } from '@/lib/xrayVersion';
 import { useDashboardOverview } from '@/api/overview';
 import { useInboundsFilter } from '@/stores/inboundsFilter';
+import { usePointAt } from '@/components/serverScopeHooks';
 import { useNav } from '@/stores/nav';
 import type {
   Client,
@@ -126,6 +130,8 @@ export function Nodes() {
   const isActive = useNav((st) => st.current === 'nodes');
   const goTo = useNav((st) => st.setCurrent);
   const showInboundsOf = useInboundsFilter((st) => st.setServer);
+  // Asks first when the page holds unsaved edits for the server it shows.
+  const pointAt = usePointAt();
 
   const nodesQ = useQuery({
     queryKey: ['nodes'],
@@ -270,6 +276,16 @@ export function Nodes() {
         // The Inbounds page, narrowed to this node; it makes them there too.
         showInboundsOf(n.id);
         goTo('inbounds');
+        break;
+      // The pages that edit this panel's, switched to the node's.
+      case 'outbounds':
+        pointAt('outbounds', n.id, () => goTo('outbounds'));
+        break;
+      case 'rules':
+        pointAt('rules', n.id, () => goTo('rules'));
+        break;
+      case 'xray-settings':
+        pointAt('xray', n.id, () => goTo('settings-xray'));
         break;
       case 'xray':
         openXray(n);
@@ -633,6 +649,24 @@ export function Nodes() {
                     key: 'inbounds',
                     icon: <CloudServerOutlined />,
                     label: t('nodes.inboundsMenu'),
+                  },
+                  {
+                    key: 'outbounds',
+                    icon: <ApiOutlined />,
+                    label: t('nodes.outboundsMenu'),
+                    disabled: !reachable,
+                  },
+                  {
+                    key: 'rules',
+                    icon: <BranchesOutlined />,
+                    label: t('nodes.rulesMenu'),
+                    disabled: !reachable,
+                  },
+                  {
+                    key: 'xray-settings',
+                    icon: <SettingOutlined />,
+                    label: t('nodes.xraySettingsMenu'),
+                    disabled: !reachable,
                   },
                   {
                     key: 'xray',

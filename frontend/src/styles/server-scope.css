@@ -1,0 +1,126 @@
+/* The server picker of the Outbounds, Rules and Xray settings pages
+   (components/ServerScope.tsx): one row per server, the keyboard's pick and
+   the pointer's hover drawn alike. */
+.app-server-pick-list {
+  width: min(280px, calc(100vw - 48px));
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0 -4px;
+}
+.app-server-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.app-server-pick-item:hover:not(:disabled),
+.app-server-pick-item.is-active {
+  background: var(--ant-control-item-bg-hover, rgba(255, 255, 255, 0.06));
+}
+.app-server-pick-item.is-selected {
+  background: var(--ant-control-item-bg-active, rgba(99, 102, 241, 0.16));
+}
+.app-server-pick-item:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+.app-server-pick-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.app-server-pick-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-server-pick-meta {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--text-3);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.app-server-pick-head {
+  padding: 8px 8px 2px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* The switch while on this server: grey text that brightens under the pointer
+   and while its list is open (antd marks the trigger `ant-popover-open`). */
+.app-scope-here {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.app-scope-here:hover,
+.app-scope-here.ant-popover-open {
+  color: var(--text);
+}
+.app-scope-here:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+/* On a node: the same control, tinted, so that editing another machine is the
+   first thing the page says. */
+.app-scope-here.is-node {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ant-color-primary-border-hover, rgba(99, 102, 241, 0.35));
+  border-radius: 8px;
+  background: var(--ant-color-primary-bg, rgba(99, 102, 241, 0.16));
+  color: var(--ant-color-primary-text-hover, #858ae8);
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+.app-scope-here.is-node:hover,
+.app-scope-here.is-node.ant-popover-open {
+  background: var(--ant-color-primary-bg-hover, rgba(99, 102, 241, 0.26));
+  border-color: var(--accent);
+}
+.app-scope-here.is-node:focus-visible {
+  border-radius: 8px;
+}
+.app-scope-here-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where a page's actions join the switch's row (`useToolbarSlot`). One item of
+   that row, so its buttons wrap to the next line together rather than one by
+   one; and none at all while empty, or the row's gap would still count it. */
+.app-scope-slot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.app-scope-slot:empty {
+  display: none;
+}

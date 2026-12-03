@@ -31,6 +31,8 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
+import { ScopeToolbar, ServerScoped } from '@/components/ServerScope';
+import { useApiScope } from '@/api/scope';
 import type {
   CustomOutbound,
   OutboundTestResult,
@@ -88,6 +90,15 @@ const DIRECT_IPV4_ROW: SystemOutbound = {
 type Row = ({ rowKind: 'system' } & SystemOutbound) | { rowKind: 'custom'; ob: CustomOutbound };
 
 export function Outbounds() {
+  return (
+    <ServerScoped page="outbounds">
+      <OutboundsOfServer />
+    </ServerScoped>
+  );
+}
+
+/** The page for the server picked above it (see `ServerScoped`). */
+function OutboundsOfServer() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
@@ -107,10 +118,13 @@ export function Outbounds() {
   const [formKey, setFormKey] = useState(0);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [form] = Form.useForm<OutboundFormValues>();
+  // This panel's outbounds, or a node's (see `ServerScoped`).
+  const scope = useApiScope();
+  const listKey = scope.key('outbounds');
 
   const outboundsQ = useQuery<CustomOutbound[]>({
-    queryKey: ['outbounds'],
-    queryFn: async () => (await apiClient.get<CustomOutbound[]>('/outbounds')).data,
+    queryKey: listKey,
+    queryFn: async () => (await apiClient.get<CustomOutbound[]>(`${scope.base}/outbounds`)).data,
   });
   const { data } = outboundsQ;
   const outbounds = data ?? [];
@@ -119,8 +133,8 @@ export function Outbounds() {
   // list is non-empty or some enabled rule targets it — so only list it then,
   // mirroring `config_gen::build_bootstrap_config`'s `needs_ipv4`.
   const settingsQ = useQuery<PanelSettings>({
-    queryKey: ['panel-settings'],
-    queryFn: async () => (await apiClient.get<PanelSettings>('/settings/panel')).data,
+    queryKey: scope.key('panel-settings'),
+    queryFn: async () => (await apiClient.get<PanelSettings>(`${scope.base}/settings/panel`)).data,
   });
   const { data: settings } = settingsQ;
   const systemRows =
@@ -133,9 +147,9 @@ export function Outbounds() {
   // hidden page doesn't hit the API every 5s.
   const isActive = useNav((s) => s.current === 'outbounds');
   const statsQ = useQuery<Record<string, OutboundTraffic>>({
-    queryKey: ['outbounds-stats'],
+    queryKey: scope.key('outbounds-stats'),
     queryFn: async () =>
-      (await apiClient.get<Record<string, OutboundTraffic>>('/outbounds/stats')).data,
+      (await apiClient.get<Record<string, OutboundTraffic>>(`${scope.base}/outbounds/stats`)).data,
     refetchInterval: isActive ? 5_000 : false,
     staleTime: 4_000,
   });
@@ -170,7 +184,7 @@ export function Outbounds() {
   }
 
   // Persist the whole array — the backend replaces + resyncs xray on PUT.
-  const putList = (list: CustomOutbound[]) => apiClient.put('/outbounds', list);
+  const putList = (list: CustomOutbound[]) => apiClient.put(`${scope.base}/outbounds`, list);
 
   const toggle = useMutation({
     mutationFn: async ({ id, enabled }: { id: string; enabled: boolean }) =>
@@ -180,8 +194,8 @@ export function Outbounds() {
         ),
       ),
     onMutate: ({ id, enabled }) => {
-      const snapshots = qc.getQueriesData<CustomOutbound[]>({ queryKey: ['outbounds'] });
-      qc.setQueriesData<CustomOutbound[]>({ queryKey: ['outbounds'] }, (old) =>
+      const snapshots = qc.getQueriesData<CustomOutbound[]>({ queryKey: listKey });
+      qc.setQueriesData<CustomOutbound[]>({ queryKey: listKey }, (old) =>
         old?.map((o) => (o.id === id ? { ...o, enabled } : o)),
       );
       return { snapshots };
@@ -192,13 +206,13 @@ export function Outbounds() {
       }
       message.error(apiErrorMessage(err) ?? t('outbounds.saveError'));
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['outbounds'] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: listKey }),
   });
 
   const del = useMutation({
     mutationFn: async (id: string) => putList(outbounds.filter((o) => o.id !== id)),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['outbounds'] });
+      qc.invalidateQueries({ queryKey: listKey });
       message.success(t('outbounds.deleted'));
     },
     onError: (err: unknown) => {
@@ -215,7 +229,7 @@ export function Outbounds() {
       return putList(list);
     },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['outbounds'] });
+      qc.invalidateQueries({ queryKey: listKey });
       setEditOpen(false);
       setEditing(null);
       form.resetFields();
@@ -272,232 +286,238 @@ export function Outbounds() {
     setEditOpen(true);
   };
 
-  // `!data` covered both of these, so a failed fetch left a page with nothing on
-  // it at all — not even the Add button or the reverse wizard, so there was no
-  // way to tell a dead backend from an app that had stopped responding.
-  if (page.blocked) {
-    return null;
-  }
-  if (page.failed) {
-    return <LoadError state={page} />;
-  }
+  // Loading and failing are told apart: one `!data` branch for both left a
+  // failed fetch with nothing on screen at all, so there was no way to tell a
+  // dead backend from an app that had stopped responding.
+  //
+  // The server switch stays up in every state, so a node that does not answer
+  // cannot take away the way back. The buttons wait for the list, since every
+  // change sends the whole of it.
+  const ready = !page.blocked && !page.failed;
 
   return (
-    <div className="app-content-reveal">
-      <LoadStale state={page} />
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'flex-end',
-          marginBottom: 24,
-        }}
-      >
-        <Space>
-          <Button
-            icon={<SwapOutlined />}
-            onClick={() => {
-              setWizardMounted(true);
-              setWizardOpen(true);
+    <>
+      <ScopeToolbar>
+        {ready && (
+          <Space>
+            {/* The pair is made from this panel's side, a node among its
+                choices; on a node's outbounds there is nothing to pair. */}
+            {!scope.node && (
+              <Button
+                icon={<SwapOutlined />}
+                onClick={() => {
+                  setWizardMounted(true);
+                  setWizardOpen(true);
+                }}
+              >
+                {t('reverse.button')}
+              </Button>
+            )}
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              {t('outbounds.addOutbound')}
+            </Button>
+          </Space>
+        )}
+      </ScopeToolbar>
+      {page.failed && <LoadError state={page} />}
+      {ready && (
+        <div className="app-content-reveal">
+          <LoadStale state={page} />
+
+          {wizardMounted && (
+            <ReverseWizard
+              open={wizardOpen}
+              onClose={() => setWizardOpen(false)}
+              afterClose={() => setWizardMounted(false)}
+            />
+          )}
+
+          <Table<Row>
+            rowKey={(r) => (r.rowKind === 'system' ? `sys-${r.tag}` : r.ob.id)}
+            dataSource={[
+              ...systemRows.map((s) => ({ rowKind: 'system' as const, ...s })),
+              ...outbounds.map((ob) => ({ rowKind: 'custom' as const, ob })),
+            ]}
+            pagination={false}
+            scroll={{ x: 'max-content' }}
+            size={isMobile ? 'small' : 'middle'}
+            columns={[
+              {
+                title: '',
+                key: 'enabled',
+                width: 60,
+                render: (_, r) =>
+                  r.rowKind === 'system' ? (
+                    // Built-ins are always active and not toggleable.
+                    <Switch size="small" checked disabled />
+                  ) : (
+                    <Switch
+                      size="small"
+                      checked={r.ob.enabled}
+                      onChange={(v) => toggle.mutate({ id: r.ob.id, enabled: v })}
+                    />
+                  ),
+              },
+              {
+                title: t('outbounds.tag'),
+                key: 'tag',
+                render: (_, r) =>
+                  r.rowKind === 'system' ? (
+                    <Space size={6}>
+                      <Typography.Text strong>{r.tag}</Typography.Text>
+                      <Tag color="default">{t('outbounds.builtin')}</Tag>
+                    </Space>
+                  ) : (
+                    <Typography.Text strong>{r.ob.tag}</Typography.Text>
+                  ),
+              },
+              {
+                title: t('outbounds.protocol'),
+                key: 'protocol',
+                render: (_, r) =>
+                  r.rowKind === 'system' ? (
+                    <Tag>{r.protocol}</Tag>
+                  ) : (
+                    <Space size={4}>
+                      <Tag color="geekblue">{r.ob.protocol.kind}</Tag>
+                      {/* WireGuard and MASQUE build their own stream layer; the
+                          stored transport is a placeholder, so printing it would
+                          name a protocol that isn't in play. */}
+                      <Tag>
+                        {r.ob.protocol.kind === 'wireguard'
+                          ? 'UDP'
+                          : r.ob.protocol.kind === 'masque'
+                            ? r.ob.protocol.http2
+                              ? 'H2'
+                              : 'H3'
+                            : TRANSPORT_LABEL[r.ob.transport.kind]}
+                      </Tag>
+                      {r.ob.protocol.kind === 'masque' && <Tag color="green">tls</Tag>}
+                      {r.ob.security.kind !== 'none' && (
+                        <Tag color={r.ob.security.kind === 'reality' ? 'purple' : 'green'}>
+                          {r.ob.security.kind}
+                        </Tag>
+                      )}
+                    </Space>
+                  ),
+              },
+              {
+                title: t('outbounds.address'),
+                key: 'address',
+                render: (_, r) =>
+                  r.rowKind === 'system' ? (
+                    <Typography.Text type="secondary">{t(r.noteKey)}</Typography.Text>
+                  ) : (
+                    <Typography.Text code>{endpointOf(r.ob)}</Typography.Text>
+                  ),
+              },
+              {
+                title: t('outbounds.traffic'),
+                key: 'traffic',
+                width: 180,
+                render: (_, r) => {
+                  const tag = r.rowKind === 'system' ? r.tag : r.ob.tag;
+                  const s = stats[tag];
+                  return s ? (
+                    <TrafficCell
+                      up={fmtBytes(s.uplink)}
+                      down={fmtBytes(s.downlink)}
+                      live={liveTags.has(tag)}
+                    />
+                  ) : (
+                    <Typography.Text type="secondary">—</Typography.Text>
+                  );
+                },
+              },
+              {
+                title: t('outbounds.actions'),
+                key: 'actions',
+                width: 140,
+                align: 'right',
+                render: (_, r) =>
+                  r.rowKind === 'system' ? (
+                    // Built-ins: only `direct`/`direct-ipv4` are testable (egress
+                    // baseline); `blocked` is a blackhole, nothing to test.
+                    r.testable ? (
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<ThunderboltOutlined />}
+                        loading={testingId === `sys-${r.tag}`}
+                        title={t('outbounds.test')}
+                        onClick={() =>
+                          runTest(`sys-${r.tag}`, `${scope.base}/outbounds/builtin/${r.tag}/test`)
+                        }
+                      />
+                    ) : null
+                  ) : (
+                    <Space>
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<ThunderboltOutlined />}
+                        loading={testingId === r.ob.id}
+                        title={t('outbounds.test')}
+                        onClick={() => runTest(r.ob.id, `${scope.base}/outbounds/${r.ob.id}/test`)}
+                      />
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={<EditOutlined />}
+                        onClick={() => openEdit(r.ob)}
+                      />
+                      <Popconfirm
+                        title={t('outbounds.deleteConfirm')}
+                        okType="danger"
+                        okText={t('common.delete')}
+                        cancelText={t('common.cancel')}
+                        onConfirm={() => del.mutate(r.ob.id)}
+                      >
+                        <Button type="text" danger size="small" icon={<DeleteOutlined />} />
+                      </Popconfirm>
+                    </Space>
+                  ),
+              },
+            ]}
+          />
+
+          <Modal
+            destroyOnHidden
+            open={editOpen}
+            title={
+              (editing ? t('outbounds.editTitle', { tag: editing.tag }) : t('outbounds.newTitle')) +
+              (scope.node ? ` · ${scope.node.name}` : '')
+            }
+            onCancel={() => {
+              setEditOpen(false);
+              setEditing(null);
             }}
+            onOk={() => form.submit()}
+            confirmLoading={save.isPending}
+            width={isMobile ? '100%' : 540}
+            style={
+              isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined
+            }
+            styles={{
+              body: {
+                scrollbarGutter: 'stable',
+                paddingInline: 12,
+                paddingBlock: 4,
+                ...(isMobile ? { maxHeight: 'calc(100dvh - 160px)', overflowY: 'auto' } : {}),
+              },
+            }}
+            okText={t('common.save')}
+            cancelText={t('common.cancel')}
           >
-            {t('reverse.button')}
-          </Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            {t('outbounds.addOutbound')}
-          </Button>
-        </Space>
-      </div>
-
-      {wizardMounted && (
-        <ReverseWizard
-          open={wizardOpen}
-          onClose={() => setWizardOpen(false)}
-          afterClose={() => setWizardMounted(false)}
-        />
+            <OutboundForm
+              formKey={formKey}
+              form={form}
+              editing={editing}
+              onFinish={handleFinish}
+            />
+          </Modal>
+        </div>
       )}
-
-      <Table<Row>
-        rowKey={(r) => (r.rowKind === 'system' ? `sys-${r.tag}` : r.ob.id)}
-        dataSource={[
-          ...systemRows.map((s) => ({ rowKind: 'system' as const, ...s })),
-          ...outbounds.map((ob) => ({ rowKind: 'custom' as const, ob })),
-        ]}
-        pagination={false}
-        scroll={{ x: 'max-content' }}
-        size={isMobile ? 'small' : 'middle'}
-        columns={[
-          {
-            title: '',
-            key: 'enabled',
-            width: 60,
-            render: (_, r) =>
-              r.rowKind === 'system' ? (
-                // Built-ins are always active and not toggleable.
-                <Switch size="small" checked disabled />
-              ) : (
-                <Switch
-                  size="small"
-                  checked={r.ob.enabled}
-                  onChange={(v) => toggle.mutate({ id: r.ob.id, enabled: v })}
-                />
-              ),
-          },
-          {
-            title: t('outbounds.tag'),
-            key: 'tag',
-            render: (_, r) =>
-              r.rowKind === 'system' ? (
-                <Space size={6}>
-                  <Typography.Text strong>{r.tag}</Typography.Text>
-                  <Tag color="default">{t('outbounds.builtin')}</Tag>
-                </Space>
-              ) : (
-                <Typography.Text strong>{r.ob.tag}</Typography.Text>
-              ),
-          },
-          {
-            title: t('outbounds.protocol'),
-            key: 'protocol',
-            render: (_, r) =>
-              r.rowKind === 'system' ? (
-                <Tag>{r.protocol}</Tag>
-              ) : (
-                <Space size={4}>
-                  <Tag color="geekblue">{r.ob.protocol.kind}</Tag>
-                  {/* WireGuard and MASQUE build their own stream layer; the
-                      stored transport is a placeholder, so printing it would
-                      name a protocol that isn't in play. */}
-                  <Tag>
-                    {r.ob.protocol.kind === 'wireguard'
-                      ? 'UDP'
-                      : r.ob.protocol.kind === 'masque'
-                        ? r.ob.protocol.http2
-                          ? 'H2'
-                          : 'H3'
-                        : TRANSPORT_LABEL[r.ob.transport.kind]}
-                  </Tag>
-                  {r.ob.protocol.kind === 'masque' && <Tag color="green">tls</Tag>}
-                  {r.ob.security.kind !== 'none' && (
-                    <Tag color={r.ob.security.kind === 'reality' ? 'purple' : 'green'}>
-                      {r.ob.security.kind}
-                    </Tag>
-                  )}
-                </Space>
-              ),
-          },
-          {
-            title: t('outbounds.address'),
-            key: 'address',
-            render: (_, r) =>
-              r.rowKind === 'system' ? (
-                <Typography.Text type="secondary">{t(r.noteKey)}</Typography.Text>
-              ) : (
-                <Typography.Text code>{endpointOf(r.ob)}</Typography.Text>
-              ),
-          },
-          {
-            title: t('outbounds.traffic'),
-            key: 'traffic',
-            width: 180,
-            render: (_, r) => {
-              const tag = r.rowKind === 'system' ? r.tag : r.ob.tag;
-              const s = stats[tag];
-              return s ? (
-                <TrafficCell
-                  up={fmtBytes(s.uplink)}
-                  down={fmtBytes(s.downlink)}
-                  live={liveTags.has(tag)}
-                />
-              ) : (
-                <Typography.Text type="secondary">—</Typography.Text>
-              );
-            },
-          },
-          {
-            title: t('outbounds.actions'),
-            key: 'actions',
-            width: 140,
-            align: 'right',
-            render: (_, r) =>
-              r.rowKind === 'system' ? (
-                // Built-ins: only `direct`/`direct-ipv4` are testable (egress
-                // baseline); `blocked` is a blackhole, nothing to test.
-                r.testable ? (
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<ThunderboltOutlined />}
-                    loading={testingId === `sys-${r.tag}`}
-                    title={t('outbounds.test')}
-                    onClick={() => runTest(`sys-${r.tag}`, `/outbounds/builtin/${r.tag}/test`)}
-                  />
-                ) : null
-              ) : (
-                <Space>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<ThunderboltOutlined />}
-                    loading={testingId === r.ob.id}
-                    title={t('outbounds.test')}
-                    onClick={() => runTest(r.ob.id, `/outbounds/${r.ob.id}/test`)}
-                  />
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<EditOutlined />}
-                    onClick={() => openEdit(r.ob)}
-                  />
-                  <Popconfirm
-                    title={t('outbounds.deleteConfirm')}
-                    okType="danger"
-                    okText={t('common.delete')}
-                    cancelText={t('common.cancel')}
-                    onConfirm={() => del.mutate(r.ob.id)}
-                  >
-                    <Button type="text" danger size="small" icon={<DeleteOutlined />} />
-                  </Popconfirm>
-                </Space>
-              ),
-          },
-        ]}
-      />
-
-      <Modal
-        destroyOnHidden
-        open={editOpen}
-        title={
-          editing ? t('outbounds.editTitle', { tag: editing.tag }) : t('outbounds.newTitle')
-        }
-        onCancel={() => {
-          setEditOpen(false);
-          setEditing(null);
-        }}
-        onOk={() => form.submit()}
-        confirmLoading={save.isPending}
-        width={isMobile ? '100%' : 540}
-        style={
-          isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined
-        }
-        styles={{
-          body: {
-            scrollbarGutter: 'stable',
-            paddingInline: 12,
-            paddingBlock: 4,
-            ...(isMobile ? { maxHeight: 'calc(100dvh - 160px)', overflowY: 'auto' } : {}),
-          },
-        }}
-        okText={t('common.save')}
-        cancelText={t('common.cancel')}
-      >
-        <OutboundForm
-          formKey={formKey}
-          form={form}
-          editing={editing}
-          onFinish={handleFinish}
-        />
-      </Modal>
-    </div>
+    </>
   );
 }

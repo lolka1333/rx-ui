@@ -12,9 +12,10 @@ import {
 } from 'antd';
 import { ToolOutlined, GlobalOutlined, CheckOutlined, LinkOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { ApiScopeContext, scopeFor } from '@/api/scope';
 import { apiErrorMessage } from '@/api/errors';
 import { GeofilesPanel } from '@/components/GeofilesPanel';
 import { useLoadState } from '@/api/loadState';
@@ -27,8 +28,8 @@ interface Props {
   onClose: () => void;
   currentVersion: string | null;
   /** Install on this node instead, through its API. The release list is the
-   *  node's too: which archive fits depends on the platform it runs on. No
-   *  geofiles here — those are the node's own settings. */
+   *  node's too: which archive fits depends on the platform it runs on. So are
+   *  the geofiles below it: the node's lists, their source and their refresh. */
   node?: { id: string; name: string };
 }
 
@@ -70,6 +71,12 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
   const { t, i18n } = useTranslation();
   const forNode = node !== undefined;
   const base = node ? `/nodes/${node.id}/api` : '';
+  const nodeId = node?.id;
+  const nodeName = node?.name;
+  const scope = useMemo(
+    () => scopeFor(nodeId === undefined || nodeName === undefined ? null : { id: nodeId, name: nodeName }),
+    [nodeId, nodeName],
+  );
   // A node's binary came from wherever it was last installed from — kept per
   // node, so one node on a fork does not mark this panel's as one.
   const installedSrcKey = node ? `xray-installed-src:${node.id}` : 'xray-installed-src';
@@ -396,9 +403,9 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
       wrapClassName={isMobile ? 'app-modal-fullscreen' : undefined}
       footer={footer}
     >
-      {/* Xray + Geofiles are both collapsible; Xray is open by default. A
-          node has only the one section, so no collapse around it. */}
-      {node ? xraySection : (
+      {/* Xray + Geofiles are both collapsible; Xray is open by default. The
+          geofiles panel takes its server from the scope: a node's are its own. */}
+      <ApiScopeContext.Provider value={scope}>
         <Collapse
           defaultActiveKey={['xray']}
           ghost
@@ -426,7 +433,7 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
             },
           ]}
         />
-      )}
+      </ApiScopeContext.Provider>
       <style>{`
         /* Subtle "section" feel for the collapse panels — ghost mode by itself
            looked like floating plain text. Round the row, give it a background

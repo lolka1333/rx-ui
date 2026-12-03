@@ -18,6 +18,7 @@ import { App } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from './client';
+import { useApiScope } from './scope';
 import type { FinalMask } from './types';
 
 /** Transport in the vocabulary the backend matrix is keyed by. */
@@ -42,10 +43,12 @@ export const FINALMASK_LABEL_KEYS: Record<FinalMask['kind'], string> = {
 };
 
 function useFinalMaskSupport() {
+  // Asked of the server the form edits for: a node runs its own build.
+  const scope = useApiScope();
   return useQuery<FinalMaskSupport>({
-    queryKey: ['finalmask-support'],
+    queryKey: scope.key('finalmask-support'),
     queryFn: async () =>
-      (await apiClient.get<FinalMaskSupport>('/inbounds/finalmask-support')).data,
+      (await apiClient.get<FinalMaskSupport>(`${scope.base}/inbounds/finalmask-support`)).data,
     // Derived from the xray build, not from anything the operator can change
     // while the form is open.
     staleTime: Infinity,

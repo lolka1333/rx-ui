@@ -17,6 +17,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { useLoadState } from '@/api/loadState';
+import { ScopeToolbar, ServerScoped } from '@/components/ServerScope';
 import { useNav } from '@/stores/nav';
 import type { SettingsSection } from '@/stores/nav';
 import type { PanelSettings } from '@/api/types';
@@ -196,7 +197,12 @@ export function Settings({ section }: { section: SectionKey }) {
         />
       </div>
       <div className="app-page-fade" style={{ display: isXray ? 'block' : 'none' }}>
-        <XraySection onDirtyChange={onXrayDirty} />
+        {/* Xray's settings are a node's too, and edited from here like this
+            panel's; the panel group above is this panel's alone. */}
+        <ServerScoped page="xray">
+          <ScopeToolbar />
+          <XraySection onDirtyChange={onXrayDirty} />
+        </ServerScoped>
       </div>
     </div>
   );

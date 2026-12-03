@@ -11,6 +11,19 @@
 
 export const DATA_REV_HEADER = 'x-data-rev';
 
+/**
+ * A node's own count, on an answer passed through from it: the node's settings
+ * shown here (see `@/api/scope`) are read again when someone changes them on
+ * the node itself. `x-data-rev` on the same answer is this panel's.
+ */
+export const NODE_DATA_REV_HEADER = 'x-node-data-rev';
+
+/** The node a call went to through this panel, from its URL; null otherwise. */
+export function nodeOfUrl(url: string | undefined): string | null {
+  const m = /^\/?nodes\/([^/]+)\/api\//.exec(url ?? '');
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 interface Rev {
   run: string;
   count: number;

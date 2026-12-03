@@ -11,6 +11,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { useApiScope } from '@/api/scope';
+import { useScopeDirty } from '@/components/serverScopeHooks';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
@@ -177,15 +179,19 @@ export function XraySection({
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
   const qc = useQueryClient();
+  // This panel's Xray settings, or a node's (see `ServerScoped`).
+  const scope = useApiScope();
+  const settingsKey = scope.key('panel-settings');
   const [form] = Form.useForm<XrayFormValues>();
   const [dirty, setDirty] = useState(false);
+  useScopeDirty(dirty);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<XrayEgressTestResult | null>(null);
   const [xrayTab, setXrayTab] = useState<XrayTab>('basic');
 
   const settingsQuery = useQuery<PanelSettings>({
-    queryKey: ['panel-settings'],
-    queryFn: async () => (await apiClient.get<PanelSettings>('/settings/panel')).data,
+    queryKey: settingsKey,
+    queryFn: async () => (await apiClient.get<PanelSettings>(`${scope.base}/settings/panel`)).data,
   });
 
   const mutation = useMutation({
@@ -196,12 +202,12 @@ export function XraySection({
       // sections dirty, the second save would otherwise merge a snapshot
       // taken before the first one landed and revert its fields.
       const current =
-        qc.getQueryData<PanelSettings>(['panel-settings']) ?? settingsQuery.data;
+        qc.getQueryData<PanelSettings>(settingsKey) ?? settingsQuery.data;
       // The response says whether the LIVE router actually took the rules —
       // the row is saved either way, so a save that didn't reach xray still
       // succeeds at the HTTP level and would otherwise look like it worked.
       const res = await apiClient.put<RoutingApplyResult>(
-        '/settings/panel',
+        `${scope.base}/settings/panel`,
         mergePanelSettings(current, {
           xray_freedom_strategy: values.xray_freedom_strategy,
           xray_routing_strategy: values.xray_routing_strategy,
@@ -280,7 +286,7 @@ export function XraySection({
             JSON.stringify(old.xray_custom_rules ?? []) ||
           JSON.stringify(values.xray_rule_order) !==
             JSON.stringify(old.xray_rule_order ?? []));
-      qc.invalidateQueries({ queryKey: ['panel-settings'] });
+      qc.invalidateQueries({ queryKey: settingsKey });
       setDirty(false);
       // First and unconditionally: strategy fields and rule fields share this
       // form and this button, so a save can both need a restart and have failed
@@ -299,7 +305,7 @@ export function XraySection({
           okButtonProps: { danger: true },
           onOk: async () => {
             try {
-              await apiClient.post('/xray/restart');
+              await apiClient.post(`${scope.base}/xray/restart`);
               message.success(t('settings.xrayRestarted'));
             } catch (err: unknown) {
               message.error(apiErrorMessage(err) ?? t('settings.xrayRestartError'));
@@ -335,7 +341,7 @@ export function XraySection({
     setTestResult(null);
     try {
       const { data } = await apiClient.post<XrayEgressTestResult>(
-        '/xray/test-outbound',
+        `${scope.base}/xray/test-outbound`,
         { url },
       );
       setTestResult(data);
@@ -371,7 +377,7 @@ export function XraySection({
     } finally {
       setTesting(false);
     }
-  }, [form, message, t]);
+  }, [form, message, t, scope.base]);
 
   const data = settingsQuery.data;
   const state = useLoadState([settingsQuery]);
