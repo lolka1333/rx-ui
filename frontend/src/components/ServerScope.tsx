@@ -37,6 +37,7 @@ import { ALL_SERVERS, THIS_SERVER } from '@/stores/inboundsFilter';
 import { useNav, type NavPage } from '@/stores/nav';
 import { useServerScope, type ScopedPage } from '@/stores/serverScope';
 import {
+  ScopePageContext,
   SwitchContext,
   ToolbarSlotContext,
   usePointAt,
@@ -91,11 +92,13 @@ export function ServerScoped({ page, children }: { page: ScopedPage; children: R
   const toolbarSlot = useMemo(() => ({ slot, setSlot }), [slot]);
   return (
     <ApiScopeContext.Provider value={scope}>
-      <SwitchContext.Provider value={state}>
-        <ToolbarSlotContext.Provider value={toolbarSlot}>
-          <Fragment key={selected}>{children}</Fragment>
-        </ToolbarSlotContext.Provider>
-      </SwitchContext.Provider>
+      <ScopePageContext.Provider value={page}>
+        <SwitchContext.Provider value={state}>
+          <ToolbarSlotContext.Provider value={toolbarSlot}>
+            <Fragment key={selected}>{children}</Fragment>
+          </ToolbarSlotContext.Provider>
+        </SwitchContext.Provider>
+      </ScopePageContext.Provider>
     </ApiScopeContext.Provider>
   );
 }

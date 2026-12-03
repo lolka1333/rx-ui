@@ -21,8 +21,13 @@ export interface SwitchState {
   selected: string;
 }
 
-/** Set by `ServerScoped` for the page under it. */
+/** Set by `ServerScoped` for the page under it. A new value on every poll of
+ *  the nodes (their latency moves), so only the switch reads it. */
 export const SwitchContext = createContext<SwitchState | null>(null);
+
+/** Set by `ServerScoped`: which page is under it. Apart from `SwitchContext`
+ *  so that a page wanting only its name is not re-rendered by every poll. */
+export const ScopePageContext = createContext<ScopedPage | null>(null);
 
 export interface ToolbarSlot {
   slot: HTMLElement | null;
@@ -47,7 +52,7 @@ export function useToolbarSlot(): HTMLElement | null {
  * not saved (see `usePointAt`).
  */
 export function useScopeDirty(dirty: boolean) {
-  const page = useContext(SwitchContext)?.page;
+  const page = useContext(ScopePageContext);
   const setDirty = useServerScope((s) => s.setDirty);
   useEffect(() => {
     if (!page) return;

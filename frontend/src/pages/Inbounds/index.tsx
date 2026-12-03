@@ -106,11 +106,14 @@ export function Inbounds() {
     refetchInterval: isActive ? 15_000 : false,
   });
   // The nodes themselves: a node with no inbounds yet is still one to make
-  // one on, and one that is down is no place to.
+  // one on, and one that is down is no place to. Not listened to while hidden:
+  // the server switch of other pages polls this list, and each answer (new
+  // latencies) would re-render the whole table unseen.
   const nodesQ = useQuery<NodeView[]>({
     queryKey: ['nodes'],
     queryFn: async () => (await apiClient.get<NodeView[]>('/nodes')).data,
     enabled: isActive,
+    subscribed: isActive,
     staleTime: 30_000,
   });
   const nodes = useMemo(() => nodesQ.data ?? [], [nodesQ.data]);

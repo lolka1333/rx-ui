@@ -12,7 +12,12 @@ import { readOverviewCache, writeOverviewCache } from '@/lib/overviewCache';
  * `lib/overviewCache` is seeded and refreshed in exactly one place; whichever
  * component mounts first fills the shared cache entry for the other.
  */
-export function useDashboardOverview(): UseQueryResult<DashboardOverview> {
+export function useDashboardOverview({
+  subscribed = true,
+}: {
+  /** False on a hidden page: the poll would re-render it every time for nothing. */
+  subscribed?: boolean;
+} = {}): UseQueryResult<DashboardOverview> {
   // Lazy initialiser: read storage once per mount, not on every render.
   const [seed] = useState(readOverviewCache);
 
@@ -20,6 +25,7 @@ export function useDashboardOverview(): UseQueryResult<DashboardOverview> {
     queryKey: ['dashboard-overview'],
     queryFn: async () => (await apiClient.get<DashboardOverview>('/dashboard/overview')).data,
     refetchInterval: 5_000,
+    subscribed,
     initialData: seed?.data,
     // Essential companion to `initialData`. Without it the seed would look
     // brand new and the client's default 30s staleTime would suppress the

@@ -126,7 +126,9 @@ export function Nodes() {
     const timers = foldTimers.current;
     return () => timers.forEach((id) => window.clearTimeout(id));
   }, []);
-  // Pages stay mounted; a hidden one must not keep asking every node.
+  // Pages stay mounted; a hidden one must not keep asking every node, nor
+  // listen: other pages refresh the same keys (the server switch the nodes, the
+  // sidebar the overview), and each answer would re-render this one unseen.
   const isActive = useNav((st) => st.current === 'nodes');
   const goTo = useNav((st) => st.setCurrent);
   const showInboundsOf = useInboundsFilter((st) => st.setServer);
@@ -137,18 +139,21 @@ export function Nodes() {
     queryKey: ['nodes'],
     queryFn: async () => (await apiClient.get<NodeView[]>('/nodes', { timeout: SAVE_TIMEOUT })).data,
     refetchInterval: isActive ? POLL_MS : false,
+    subscribed: isActive,
   });
   // Same keys as the Clients page, so the two pages share one cache.
   const trafficQ = useQuery({
     queryKey: ['nodes-traffic'],
     queryFn: async () => (await apiClient.get<NodeSharesMap>('/nodes/traffic')).data,
     refetchInterval: isActive ? POLL_MS : false,
+    subscribed: isActive,
   });
   // Polled too: the nodes' rows in it carry each user's limit and expiry.
   const clientsQ = useQuery({
     queryKey: ['clients-global', null],
     queryFn: async () => (await apiClient.get<Client[]>('/clients')).data,
     refetchInterval: isActive ? POLL_MS : false,
+    subscribed: isActive,
   });
   // This panel's own usage per email: with the nodes' shares, what a user's
   // limit is held to.
@@ -156,12 +161,14 @@ export function Nodes() {
     queryKey: ['clients-stats'],
     queryFn: async () => (await apiClient.get<TrafficSnapshotMap>('/clients/stats')).data,
     refetchInterval: isActive ? POLL_MS : false,
+    subscribed: isActive,
   });
   // The nodes' inbounds, for the tags of a client's rows.
   const nodeInboundsQ = useQuery({
     queryKey: ['nodes-inbounds'],
     queryFn: async () => (await apiClient.get<Inbound[]>('/nodes/inbounds')).data,
     refetchInterval: isActive ? POLL_MS : false,
+    subscribed: isActive,
   });
   const page = useLoadState([nodesQ], [trafficQ, clientsQ, statsQ, nodeInboundsQ]);
   const nodes = nodesQ.data ?? [];
@@ -173,13 +180,14 @@ export function Nodes() {
     queryFn: async () =>
       (await apiClient.get<XrayRelease[]>('/xray/releases', { params: { limit: 6 } })).data,
     enabled: isActive && nodes.length > 0,
+    subscribed: isActive,
     staleTime: 5 * 60_000,
     retry: false,
   });
   const latest = releasesQ.data?.find((r) => !r.prerelease)?.tag ?? null;
   // This panel's own version, for a node's to be held against: the sidebar
   // polls the same query, so this asks nothing more.
-  const ownVersion = useDashboardOverview().data?.panel_version ?? null;
+  const ownVersion = useDashboardOverview({ subscribed: isActive }).data?.panel_version ?? null;
   // Per node: its clients, from the per-email map the backend serves.
   const byNode = useMemo(() => {
     const out = new Map<string, NodeShares>();
