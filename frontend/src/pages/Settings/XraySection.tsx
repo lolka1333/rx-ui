@@ -34,7 +34,7 @@ import { SectionFrame, FieldLabel, FieldGroup, RowSwitch } from './fields';
 const HiddenField = () => null;
 
 /** The three panes of the Xray settings page. */
-type XrayTab = 'basic' | 'routing' | 'dns';
+export type XrayTab = 'basic' | 'routing' | 'dns';
 
 interface XrayFormValues {
   xray_freedom_strategy: string;
@@ -173,8 +173,14 @@ interface XrayEgressTestResult {
 
 export function XraySection({
   onDirtyChange,
+  tab: xrayTab,
+  onTabChange: setXrayTab,
 }: {
   onDirtyChange: (h: DirtyHandle | null) => void;
+  /** Held above the server switch, which remounts this section: the pane open
+   *  stays open when the server changes. */
+  tab: XrayTab;
+  onTabChange: (tab: XrayTab) => void;
 }) {
   const { t } = useTranslation();
   const { message, modal } = App.useApp();
@@ -187,7 +193,6 @@ export function XraySection({
   useScopeDirty(dirty);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<XrayEgressTestResult | null>(null);
-  const [xrayTab, setXrayTab] = useState<XrayTab>('basic');
 
   const settingsQuery = useQuery<PanelSettings>({
     queryKey: settingsKey,

@@ -25,7 +25,7 @@ import { AccessSection } from './AccessSection';
 import { AccountSection } from './AccountSection';
 import { SubscriptionSection } from './SubscriptionSection';
 import { TlsSection } from './TlsSection';
-import { XraySection } from './XraySection';
+import { XraySection, type XrayTab } from './XraySection';
 import type { DirtyHandle } from './dirty';
 
 type SectionKey = 'account' | 'access' | 'subscription' | 'xray' | 'tls';
@@ -135,6 +135,9 @@ export function Settings({ section }: { section: SectionKey }) {
   );
   const isXray = section === 'xray';
   const panelTab: SettingsSection = isXray ? 'account' : section;
+  // Here rather than in the section, which the server switch remounts: moving
+  // to another server keeps the same pane open.
+  const [xrayTab, setXrayTab] = useState<XrayTab>('basic');
 
   // Nothing until the first payload lands — same contract as the other pages:
   // no skeleton flash, and `app-content-reveal` fades the real content in once
@@ -201,7 +204,7 @@ export function Settings({ section }: { section: SectionKey }) {
             panel's; the panel group above is this panel's alone. */}
         <ServerScoped page="xray">
           <ScopeToolbar />
-          <XraySection onDirtyChange={onXrayDirty} />
+          <XraySection onDirtyChange={onXrayDirty} tab={xrayTab} onTabChange={setXrayTab} />
         </ServerScoped>
       </div>
     </div>
