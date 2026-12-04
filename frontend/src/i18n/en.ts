@@ -669,6 +669,14 @@ export const en: Dict = {
     tlsEch: 'ECH config list',
     tlsEchHint:
       "The upstream server's public ECH config (base64, the ech parameter of its link). Encrypts the ClientHello so only the config's outer SNI shows. The server must hold the matching keys or the connection won't come up. Leave empty for no ECH.",
+    tlsCa: 'Own CA certificates',
+    tlsCaHint:
+      "Your own certificate authority that signed the upstream's certificate (PEM, one or more). Added to the built-in trusted roots. Certificate only, no key. Leave empty for the usual check.",
+    tlsCaOnly: 'Trust only these',
+    tlsCaOnlyHint:
+      'Do not trust the built-in public roots: the server passes only if one of the CAs above signed its certificate.',
+    tlsCaNotPem: 'Expected a PEM certificate (-----BEGIN CERTIFICATE-----)',
+    tlsCaHasKey: 'This is a private key — paste the certificate only',
     securityReality: 'Reality',
     realityServerName: 'Server name (SNI)',
     realityServerNameHint: 'Must match an SNI the upstream Reality server accepts.',

@@ -118,6 +118,9 @@ export interface OutboundFormValues extends FinalMaskFormFields, HopFormFields {
   tls_verify_peer_cert_by_name: string[];
   tls_pinned_peer_cert_sha256: string[];
   tls_ech_config_list: string;
+  /** PEM of a private CA the upstream's certificate chains to. */
+  tls_ca_certificates: string;
+  tls_disable_system_root: boolean;
   reality_server_name: string;
   reality_public_key: string;
   reality_short_id: string;
@@ -226,6 +229,8 @@ export const OUTBOUND_DEFAULTS: OutboundFormValues = {
   tls_verify_peer_cert_by_name: [],
   tls_pinned_peer_cert_sha256: [],
   tls_ech_config_list: '',
+  tls_ca_certificates: '',
+  tls_disable_system_root: false,
   reality_server_name: '',
   reality_public_key: '',
   reality_short_id: '',
@@ -365,6 +370,9 @@ function buildSecurity(v: OutboundFormValues): SecurityConfig {
         v.tls_verify_peer_cert_by_name.length > 0 ? v.tls_verify_peer_cert_by_name : null,
       pinned_peer_cert_sha256:
         v.tls_pinned_peer_cert_sha256.length > 0 ? v.tls_pinned_peer_cert_sha256 : null,
+      ca_certificates: orNull(v.tls_ca_certificates),
+      // "Only these" means nothing without a CA, so it is not kept without one.
+      disable_system_root: v.tls_ca_certificates.trim() && v.tls_disable_system_root ? true : null,
       // Inbound-only flag (share-link cert pinning) — irrelevant to an outbound relay.
       self_signed: null,
     };
@@ -671,6 +679,8 @@ export function outboundToForm(ob: CustomOutbound): OutboundFormValues {
     d.tls_verify_peer_cert_by_name = s.verify_peer_cert_by_name ?? [];
     d.tls_pinned_peer_cert_sha256 = s.pinned_peer_cert_sha256 ?? [];
     d.tls_ech_config_list = s.ech_config_list ?? '';
+    d.tls_ca_certificates = s.ca_certificates ?? '';
+    d.tls_disable_system_root = s.disable_system_root ?? false;
   } else if (s.kind === 'reality') {
     d.reality_server_name = s.server_names[0] ?? '';
     d.reality_public_key = s.public_key;

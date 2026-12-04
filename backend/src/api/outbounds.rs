@@ -504,6 +504,10 @@ fn validate_outbounds(outbounds: &[CustomOutbound], previous: &[CustomOutbound])
             }
             _ => {}
         }
+        if let SecurityConfig::Tls(tls) = &o.security {
+            tls.validate_client_trust()
+                .map_err(|e| AppError::BadRequest(format!("outbound '{tag}': {e}")))?;
+        }
         let checked = match &o.protocol {
             OutboundProtocolConfig::Wireguard(w) => validate_wireguard(w),
             OutboundProtocolConfig::Masque(m) => validate_masque(m),

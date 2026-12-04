@@ -191,6 +191,19 @@ verify_peer_cert_by_name: Array<string> | null,
  */
 pinned_peer_cert_sha256: Array<string> | null, 
 /**
+ * CLIENT-side only — extra trusted roots as PEM, one or more
+ * `CERTIFICATE` blocks: an upstream whose certificate a private CA
+ * signed. Added to the roots the core ships with, or used alone with
+ * `disable_system_root`. Ignored on inbounds.
+ */
+ca_certificates: string | null, 
+/**
+ * CLIENT-side only — trust `ca_certificates` alone, not the roots the
+ * core ships with. Means nothing without them, and is not sent then:
+ * an empty root set would refuse every server.
+ */
+disable_system_root: boolean | null, 
+/**
  * Operator flag: this inbound serves a SELF-SIGNED (not publicly trusted)
  * certificate. When set, share links distribute the leaf cert's SHA-256 —
  * `pinSHA256=` in hysteria2 links, `pcs=` in vless ones — so clients pin
