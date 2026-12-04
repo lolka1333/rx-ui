@@ -450,6 +450,11 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
     (Form.useWatch(['tls_certificates', name, 'source'], form) as TlsCertSource | undefined) ??
     'inline';
   const isInline = source === 'inline';
+  // The core builds a chain only for certificates it issues on the fly
+  // from this one; on any other usage the switch would do nothing.
+  const isIssuer =
+    (Form.useWatch(['tls_certificates', name, 'usage'], form) as TlsCertUsage | undefined) ===
+    'issue';
   return (
     <div
       style={{
@@ -529,14 +534,16 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
         >
           <InputNumber min={0} placeholder="0" size="small" />
         </Form.Item>
-        <Form.Item
-          name={[name, 'build_chain']}
-          label={t('inbounds.tlsBuildChain')}
-          tooltip={t('inbounds.tlsBuildChainTooltip')}
-          valuePropName="checked"
-        >
-          <Switch size="small" />
-        </Form.Item>
+        {isIssuer && (
+          <Form.Item
+            name={[name, 'build_chain']}
+            label={t('inbounds.tlsBuildChain')}
+            tooltip={t('inbounds.tlsBuildChainTooltip')}
+            valuePropName="checked"
+          >
+            <Switch size="small" />
+          </Form.Item>
+        )}
         {/* one_time_loading hidden when source=inline (it's forced true
             by the backend — no file to watch). Surface only for path. */}
         {!isInline && (

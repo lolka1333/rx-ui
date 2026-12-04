@@ -1231,7 +1231,7 @@ export const en: Dict = {
     tlsOcspStapling: 'OCSP stapling, sec',
     tlsOcspStaplingTooltip: 'OCSP refresh interval in seconds. 0 disables stapling. Typical value: 3600.',
     tlsBuildChain: 'Build chain',
-    tlsBuildChainTooltip: 'Let xray attempt to construct a full certificate chain from the system trust store. Useful when you supplied only the leaf cert.',
+    tlsBuildChainTooltip: 'For Issue: attach this CA to the certificates xray issues with it on the fly, so clients get the full chain. Has no effect on ordinary certificates.',
     tlsOneTimeLoading: 'One-time loading',
     tlsOneTimeLoadingTooltip: 'When off, xray watches the file and reloads on change (path mode only). Turn on when the file is known not to rotate at runtime.',
     // Top-level advanced
