@@ -670,37 +670,33 @@ export const OutboundForm = memo(function OutboundForm({
             </Form.Item>
           </SideBySide>
           <Form.Item
-            name="hy_disable_chrome_parrot"
-            label={t('outbounds.hyDisableChromeParrot')}
-            tooltip={t('outbounds.hyDisableChromeParrotHint')}
+            name="hy_disable_pmtud"
+            label={t('inbounds.quicDisablePathMtu')}
+            tooltip={t('inbounds.quicDisablePathMtuHint')}
             valuePropName="checked"
           >
             <Switch />
           </Form.Item>
-          <SideBySide>
-            <Form.Item
-              name="hy_disable_pmtud"
-              label={t('inbounds.quicDisablePathMtu')}
-              tooltip={t('inbounds.quicDisablePathMtuHint')}
-              valuePropName="checked"
-              style={{ flex: 1 }}
-            >
-              <Switch />
-            </Form.Item>
-            <Form.Item
-              name="hy_disable_gso"
-              label={t('inbounds.quicDisableGso')}
-              tooltip={t('inbounds.quicDisableGsoHint')}
-              valuePropName="checked"
-              style={{ flex: 1 }}
-            >
-              <Switch />
-            </Form.Item>
-          </SideBySide>
+          <Form.Item
+            name="hy_disable_gso"
+            label={t('inbounds.quicDisableGso')}
+            tooltip={t('inbounds.quicDisableGsoHint')}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
           <Form.Item
             name="hy_disable_stateless_reset"
             label={t('inbounds.quicDisableStatelessReset')}
             tooltip={t('inbounds.quicDisableStatelessResetHint')}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="hy_disable_chrome_parrot"
+            label={t('outbounds.hyDisableChromeParrot')}
+            tooltip={t('outbounds.hyDisableChromeParrotHint')}
             valuePropName="checked"
           >
             <Switch />
