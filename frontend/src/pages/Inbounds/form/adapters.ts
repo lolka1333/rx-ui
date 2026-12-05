@@ -585,8 +585,6 @@ function buildSecurity(v: FormValues): SecurityConfig {
         // Client-only (outbound relay) fields — never used on an inbound.
         verify_peer_cert_by_name: null,
         pinned_peer_cert_sha256: null,
-        ca_certificates: null,
-        disable_system_root: null,
       };
       return { kind: 'tls', ...tls };
     }

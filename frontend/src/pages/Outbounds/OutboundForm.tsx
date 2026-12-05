@@ -114,8 +114,6 @@ export const OutboundForm = memo(function OutboundForm({
   const isWarpTunnel = editing?.protocol.kind === 'wireguard' && editing.protocol.warp;
   const network = Form.useWatch('network', form) as OutboundNetwork | undefined;
   const security = Form.useWatch('security', form) as OutboundSecurity | undefined;
-  const tlsCa = Form.useWatch('tls_ca_certificates', form) as string | undefined;
-  const hasTlsCa = !!tlsCa?.trim();
   const encryptionMode = Form.useWatch('encryption_mode', form) as
     | VlessEncryptionMode
     | undefined;
@@ -918,40 +916,6 @@ export const OutboundForm = memo(function OutboundForm({
           >
             <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} allowClear spellCheck={false} />
           </Form.Item>
-          <Form.Item
-            name="tls_ca_certificates"
-            label={t('outbounds.tlsCa')}
-            tooltip={t('outbounds.tlsCaHint')}
-            rules={[
-              {
-                validator: (_, value?: string) => {
-                  const pem = value?.trim() ?? '';
-                  if (!pem) return Promise.resolve();
-                  if (pem.includes('PRIVATE KEY'))
-                    return Promise.reject(new Error(t('outbounds.tlsCaHasKey')));
-                  if (!pem.includes('-----BEGIN CERTIFICATE-----'))
-                    return Promise.reject(new Error(t('outbounds.tlsCaNotPem')));
-                  return Promise.resolve();
-                },
-              },
-            ]}
-            style={{ marginTop: 16, marginBottom: hasTlsCa ? 12 : 0 }}
-          >
-            <Input.TextArea
-              autoSize={{ minRows: 1, maxRows: 6 }}
-              allowClear
-              spellCheck={false}
-              placeholder="-----BEGIN CERTIFICATE-----"
-            />
-          </Form.Item>
-          {hasTlsCa && (
-            <SwitchField
-              name="tls_disable_system_root"
-              labelKey="outbounds.tlsCaOnly"
-              tooltipKey="outbounds.tlsCaOnlyHint"
-              last
-            />
-          )}
         </>
       )}
       {security === 'reality' && (

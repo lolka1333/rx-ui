@@ -118,17 +118,6 @@ pub struct TlsSecurity {
     /// `verify_peer_cert_by_name`. Ignored on inbounds.
     #[serde(default)]
     pub pinned_peer_cert_sha256: Option<Vec<String>>,
-    /// CLIENT-side only — extra trusted roots as PEM, one or more
-    /// `CERTIFICATE` blocks: an upstream whose certificate a private CA
-    /// signed. Added to the roots the core ships with, or used alone with
-    /// `disable_system_root`. Ignored on inbounds.
-    #[serde(default)]
-    pub ca_certificates: Option<String>,
-    /// CLIENT-side only — trust `ca_certificates` alone, not the roots the
-    /// core ships with. Means nothing without them, and is not sent then:
-    /// an empty root set would refuse every server.
-    #[serde(default)]
-    pub disable_system_root: Option<bool>,
     /// Operator flag: this inbound serves a SELF-SIGNED (not publicly trusted)
     /// certificate. When set, share links distribute the leaf cert's SHA-256 —
     /// `pinSHA256=` in hysteria2 links, `pcs=` in vless ones — so clients pin
@@ -140,45 +129,6 @@ pub struct TlsSecurity {
 }
 
 impl TlsSecurity {
-    /// The extra roots as the core gets them: trimmed, LF line ends, `None`
-    /// when there are none.
-    fn trusted_roots(&self) -> Option<String> {
-        let pem = self.ca_certificates.as_deref()?.trim();
-        (!pem.is_empty()).then(|| pem.replace("\r\n", "\n"))
-    }
-
-    /// Check the client-side trust settings before they reach the core.
-    ///
-    /// The core does not refuse a bad root: it logs that the pool failed to
-    /// load and falls back to the system store, so the relay keeps dialling
-    /// and fails every handshake with "unknown authority" while the form
-    /// shows the CA in place. A private key pasted with the certificate is
-    /// refused too, rather than stored where a root belongs.
-    pub fn validate_client_trust(&self) -> anyhow::Result<()> {
-        use rustls::pki_types::{CertificateDer, pem::PemObject as _};
-        let Some(pem) = self.trusted_roots() else {
-            if self.disable_system_root.unwrap_or(false) {
-                anyhow::bail!("trusting only your own CA needs a CA certificate");
-            }
-            return Ok(());
-        };
-        if pem.contains("PRIVATE KEY") {
-            anyhow::bail!("the CA field holds a private key: paste certificates only");
-        }
-        let mut count = 0usize;
-        for der in CertificateDer::pem_slice_iter(pem.as_bytes()) {
-            let der = der.map_err(|e| anyhow::anyhow!("CA certificate: bad PEM: {e}"))?;
-            count += 1;
-            rustls::RootCertStore::empty().add(der).map_err(|e| {
-                anyhow::anyhow!("CA certificate #{count} is not usable as a root: {e}")
-            })?;
-        }
-        if count == 0 {
-            anyhow::bail!("no CERTIFICATE block in the CA field");
-        }
-        Ok(())
-    }
-
     /// SNI a remote client should send: explicit `server_name` when set,
     /// otherwise the caller's fallback (transport-level host, or the
     /// share-link host for protocols without their own host field).
@@ -359,8 +309,7 @@ impl Security for TlsSecurity {
         // field 11, read by the TCP dialer), and the `allowInsecure`
         // replacements `verify_peer_cert_by_name` / `pinned_peer_cert_sha256`
         // for self-signed upstreams (allowInsecure itself hard-errors in this
-        // xray version). The one certificate it may carry is a trusted root
-        // (`ca_certificates`), never a key pair.
+        // xray version).
         let alpn = self
             .alpn
             .clone()
@@ -381,23 +330,8 @@ impl Security for TlsSecurity {
             .filter(|s| !s.trim().is_empty())
             .map(|s| decode_cert_sha256(s))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let ca = self.trusted_roots();
-        // Only with roots to trust: an empty set would refuse every server.
-        let only_ca = ca.is_some() && self.disable_system_root.unwrap_or(false);
         let cfg = XrayTlsConfig {
-            // The core adds every certificate here to the roots it verifies
-            // the server against (`getCertPool`), whatever the usage; `verify`
-            // is the one that says so, and keeps it out of the key pairs.
-            certificate: ca
-                .map(|pem| XrayCertificate {
-                    certificate: pem.into_bytes(),
-                    usage: XrayCertUsage::AuthorityVerify as i32,
-                    one_time_loading: true,
-                    ..XrayCertificate::default()
-                })
-                .into_iter()
-                .collect(),
-            disable_system_root: only_ca,
+            certificate: Vec::new(),
             server_name: self.server_name.clone().unwrap_or_default(),
             next_protocol: alpn,
             min_version,
@@ -475,78 +409,5 @@ mod tests {
         };
         assert_eq!(client_proto(&tls).ech_config_list, "AGn+DQBl");
         assert_eq!(client_proto(&TlsSecurity::default()).ech_config_list, "");
-    }
-
-    fn some_cert_pem() -> String {
-        crate::xray::keygen::generate_self_signed_cert("ca.example.test")
-            .unwrap()
-            .certificate
-    }
-
-    /// A relay's own CA goes to the core as a `verify` certificate, the PEM
-    /// itself and no key; without one the list stays empty, as it always was.
-    #[test]
-    fn client_tls_carries_the_trusted_ca() {
-        let pem = some_cert_pem();
-        let tls = TlsSecurity {
-            ca_certificates: Some(format!("\n{}\n", pem.replace('\n', "\r\n"))),
-            ..TlsSecurity::default()
-        };
-        let cfg = client_proto(&tls);
-        assert_eq!(cfg.certificate.len(), 1);
-        let ca = &cfg.certificate[0];
-        assert_eq!(ca.usage, XrayCertUsage::AuthorityVerify as i32);
-        assert_eq!(
-            String::from_utf8(ca.certificate.clone()).unwrap(),
-            pem.trim()
-        );
-        assert_eq!(ca.key.len(), 0);
-        assert!(!cfg.disable_system_root);
-        assert_eq!(client_proto(&TlsSecurity::default()).certificate.len(), 0);
-    }
-
-    /// "Only my CA" reaches the core with a CA and never without one: an
-    /// empty root set would refuse every server.
-    #[test]
-    fn disable_system_root_needs_a_ca() {
-        let only = |ca: Option<String>| TlsSecurity {
-            ca_certificates: ca,
-            disable_system_root: Some(true),
-            ..TlsSecurity::default()
-        };
-        assert!(client_proto(&only(Some(some_cert_pem()))).disable_system_root);
-        assert!(!client_proto(&only(None)).disable_system_root);
-        assert!(only(None).validate_client_trust().is_err());
-        assert!(only(Some("  ".into())).validate_client_trust().is_err());
-        assert!(only(Some(some_cert_pem())).validate_client_trust().is_ok());
-    }
-
-    /// What the core would quietly fall back on is refused at save time: no
-    /// certificate, a broken one, or a private key pasted along with it.
-    #[test]
-    fn trusted_ca_is_checked() {
-        let with = |pem: String| TlsSecurity {
-            ca_certificates: Some(pem),
-            ..TlsSecurity::default()
-        };
-        let pem = some_cert_pem();
-        assert!(with(pem.clone()).validate_client_trust().is_ok());
-        assert!(
-            with(format!("{pem}\n{pem}"))
-                .validate_client_trust()
-                .is_ok()
-        );
-        assert!(TlsSecurity::default().validate_client_trust().is_ok());
-        assert!(with("hello".into()).validate_client_trust().is_err());
-        let broken = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
-        assert!(with(broken.into()).validate_client_trust().is_err());
-        let key = crate::xray::keygen::generate_self_signed_cert("ca.example.test")
-            .unwrap()
-            .key;
-        assert!(
-            with(format!("{pem}\n{key}"))
-                .validate_client_trust()
-                .is_err()
-        );
     }
 }
