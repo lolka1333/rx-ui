@@ -281,7 +281,7 @@ async fn write_one(install_dir: &Path, f: &GeoFetched) -> anyhow::Result<GeoFile
 }
 
 async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
-    let client = reqwest::Client::builder()
+    let client = crate::trust_store::http_client()
         .user_agent(crate::xray::installer::USER_AGENT)
         // Generous: these are tens of megabytes and some mirrors are slow.
         .timeout(std::time::Duration::from_mins(5))

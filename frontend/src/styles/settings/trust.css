@@ -1,0 +1,774 @@
+/* ====================================================================
+   Root CAs tab — the summary strip, the restart banner, the operator's own
+   CAs with their drop target, the table of the image's roots, and the add
+   dialog. The cards are ordinary settings groups (fill, radius and themes
+   come from `.app-settings-group`); what lives here is their insides.
+   The indigo accent is the same in every theme, so its tints are used raw;
+   the amber, red and green of the badges likewise.
+   ==================================================================== */
+
+.app-ca-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+/* The page's own gap plus this make the usual 24px above a group. */
+.app-ca-page > .app-settings-fieldgroup {
+  margin-top: 10px;
+}
+.app-ca-mono {
+  font-family: var(--font-mono);
+}
+
+/* ── Summary strip ─────────────────────────────────────────────────── */
+.app-ca-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 10px 14px;
+  background: var(--surface-2, #1a2438);
+  border: 1px solid var(--border, #1e2a44);
+  border-radius: 12px;
+  font-size: 12.5px;
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-live {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3, #64748b);
+}
+.app-ca-live[data-state='on'] {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.15);
+}
+.app-ca-live[data-state='pending'] {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+}
+.app-ca-rb-main {
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-sep {
+  color: var(--text-3, #64748b);
+}
+.app-ca-bad {
+  color: #f87171;
+}
+[data-theme='dark'] .app-ca-bad,
+[data-theme='darker'] .app-ca-bad {
+  color: #fca5a5;
+}
+.app-ca-warn {
+  color: #d97706;
+}
+[data-theme='dark'] .app-ca-warn,
+[data-theme='darker'] .app-ca-warn {
+  color: #fcd34d;
+}
+.app-ca-rb-end {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.app-ca-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong, #2a3a5c);
+  background: var(--bg, #0b1220);
+  color: var(--text-2, #cbd5e1);
+  font-size: 11.5px;
+  line-height: 18px;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+.app-ca-file .app-ca-file-ic {
+  font-size: 12px;
+  color: #818cf8;
+}
+.app-ca-file:hover,
+.app-ca-file:focus-visible {
+  border-color: var(--accent, #6366f1);
+  color: var(--text, #f1f5f9);
+  outline: none;
+}
+.app-ca-file:disabled {
+  cursor: progress;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ca-file {
+    transition: none;
+  }
+}
+
+/* ── Notes and the restart banner ──────────────────────────────────── */
+.app-ca-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 19px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--text, #f1f5f9);
+}
+.app-ca-note > .anticon {
+  flex: none;
+  margin-top: 3px;
+  color: #f59e0b;
+}
+.app-ca-note.is-info {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.3);
+}
+.app-ca-note.is-info > .anticon {
+  color: #818cf8;
+}
+.app-ca-note.is-error {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.app-ca-note.is-error > .anticon {
+  color: #f87171;
+}
+/* A note inside a group card sits in the row's inset like any row. */
+.app-settings-group > .app-ca-inset-note {
+  margin: 12px 18px 0 !important;
+  padding: 8px 12px;
+}
+
+.app-ca-restart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+.app-ca-restart-ic {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.14);
+}
+.app-ca-restart-text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.app-ca-restart-title {
+  font-weight: 500;
+  color: #b45309;
+}
+[data-theme='dark'] .app-ca-restart-title,
+[data-theme='darker'] .app-ca-restart-title {
+  color: #fde68a;
+}
+.app-ca-restart-desc {
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--text-2, #cbd5e1);
+}
+.app-ca-restart .app-ca-restart-btn.ant-btn {
+  border: 0;
+  font-weight: 600;
+  color: #0b1220;
+  background: #f59e0b;
+}
+.app-ca-restart .app-ca-restart-btn.ant-btn:not(:disabled):hover {
+  color: #0b1220;
+  background: #fbbf24;
+}
+
+/* ── Group header with actions ─────────────────────────────────────── */
+.app-ca-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin-bottom: 10px;
+}
+.app-ca-head .app-settings-fieldgroup-title {
+  margin-bottom: 0;
+}
+.app-ca-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── The operator's own CAs ────────────────────────────────────────── */
+.app-ca-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.app-ca-row.is-disabled .app-ca-tile,
+.app-ca-row.is-disabled .app-ca-row-text {
+  opacity: 0.6;
+}
+.app-ca-tile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  color: #818cf8;
+  background: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.26);
+}
+.app-ca-row-text {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+.app-ca-row-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.app-ca-row-title {
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+  overflow-wrap: anywhere;
+}
+.app-ca-row-meta {
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-row-fp {
+  width: fit-content;
+  max-width: 100%;
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--text-2, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-ca-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-ca-row-actions .ant-switch {
+  margin-left: 6px;
+}
+
+.app-ca-badge {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--text-2, #cbd5e1);
+  background: var(--bg, #0b1220);
+  border: 1px solid var(--border-strong, #2a3a5c);
+}
+.app-ca-badge.is-bad {
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.app-ca-badge.is-warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+.app-ca-badge.is-good {
+  color: #15803d;
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.35);
+}
+[data-theme='dark'] .app-ca-badge.is-bad,
+[data-theme='darker'] .app-ca-badge.is-bad {
+  color: #fca5a5;
+}
+[data-theme='dark'] .app-ca-badge.is-warn,
+[data-theme='darker'] .app-ca-badge.is-warn {
+  color: #fcd34d;
+}
+[data-theme='dark'] .app-ca-badge.is-good,
+[data-theme='darker'] .app-ca-badge.is-good {
+  color: #86efac;
+}
+
+/* Drop target at the foot of the list. */
+.app-ca-drop {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-strong, #2a3a5c);
+  border-radius: 10px;
+  background: var(--bg, #0b1220);
+  color: var(--text-2, #94a3b8);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+.app-ca-drop:hover,
+.app-ca-drop:focus-visible,
+.app-ca-drop.is-drag {
+  border-color: rgba(99, 102, 241, 0.6);
+  background: rgba(99, 102, 241, 0.06);
+  outline: none;
+}
+.app-ca-drop:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+.app-ca-drop-ic {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #818cf8;
+  background: rgba(99, 102, 241, 0.12);
+}
+.app-ca-drop-pem {
+  font-size: 11.5px;
+}
+.app-ca-drop-sub {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+.app-ca-drop-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-2, #94a3b8);
+  text-align: right;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ca-drop {
+    transition: none;
+  }
+}
+
+/* ── System roots table ────────────────────────────────────────────── */
+.app-ca-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.app-ca-toolbar > .ant-input-affix-wrapper {
+  flex: 1 1 260px;
+  width: auto !important;
+}
+.app-ca-filter-n {
+  color: var(--text-3, #8a94a6);
+}
+.ant-segmented-item-selected .app-ca-filter-n {
+  color: #a5b4fc;
+}
+.app-ca-filter-n.is-bad {
+  color: #f87171;
+}
+
+/* Full-bleed: the rows carry their own inset so their hairlines reach the
+   card's edges. */
+.app-settings-group > .app-ca-table {
+  padding: 0;
+  overflow-x: auto;
+}
+.app-ca-table.is-muted .app-ca-tr:not(.app-ca-th) {
+  opacity: 0.55;
+}
+.app-ca-grid {
+  min-width: 780px;
+}
+.app-ca-tr {
+  display: grid;
+  grid-template-columns: minmax(230px, 1.7fr) 96px 132px minmax(230px, 1.9fr) 64px;
+  gap: 16px;
+  align-items: center;
+  padding: 9px 18px;
+}
+.app-ca-tr + .app-ca-tr,
+.app-ca-tr + .app-ca-empty {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+[data-theme='light'] .app-ca-tr + .app-ca-tr,
+[data-theme='light'] .app-ca-tr + .app-ca-empty {
+  border-top-color: #eef1f6;
+}
+.app-ca-th {
+  padding-block: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-3, #8a94a6);
+  background: rgba(11, 18, 32, 0.35);
+}
+[data-theme='light'] .app-ca-th {
+  background: #f8fafc;
+}
+.app-ca-tr.is-disabled > :not(.app-ca-td-sw) {
+  opacity: 0.6;
+}
+.app-ca-td-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 19px;
+}
+.app-ca-td-title,
+.app-ca-td-org {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-ca-td-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-td-org {
+  font-size: 12px;
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-td-key {
+  font-size: 12.5px;
+  color: var(--text-2, #cbd5e1);
+}
+.app-ca-td-until {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-2, #cbd5e1);
+}
+.app-ca-td-until .app-ca-badge {
+  padding: 0 7px;
+  line-height: 16px;
+}
+.app-ca-td-fp {
+  font-size: 11.5px;
+  color: var(--text-2, #94a3b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-ca-td-sw {
+  display: flex;
+  justify-content: flex-end;
+}
+.app-ca-empty {
+  padding: 18px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-2, #94a3b8);
+}
+
+/* ── Scope rows ────────────────────────────────────────────────────── */
+.app-ca-opt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 24px;
+}
+.app-ca-opt > .app-field-label {
+  flex: 1 1 360px;
+  min-width: 0;
+}
+.app-ca-opt .app-field-desc {
+  max-width: 86ch;
+}
+.app-settings-group > .app-ca-opt.app-field-switch {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.app-settings-group > .app-ca-opt.app-field-switch:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+[data-theme='light'] .app-settings-group > .app-ca-opt.app-field-switch:hover {
+  background: rgba(15, 23, 42, 0.03);
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-settings-group > .app-ca-opt.app-field-switch {
+    transition: none;
+  }
+}
+
+/* ── Add dialog ────────────────────────────────────────────────────── */
+.app-ca-add {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+}
+.app-ca-add-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.app-ca-add-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.app-ca-add-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-add-hint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-add-inline {
+  display: flex;
+  gap: 8px;
+}
+.app-ca-add-inline > .ant-input {
+  flex: 1;
+  min-width: 0;
+}
+.app-ca-add-row-end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.app-ca-add-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.app-ca-drop.app-ca-drop-tall {
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  min-height: 120px;
+  text-align: center;
+}
+.app-ca-drop-tall .app-ca-drop-ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 17px;
+}
+.app-ca-drop-main {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-drop-tall .app-ca-drop-sub {
+  margin-left: 0;
+  font-size: 12px;
+}
+
+.app-ca-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.app-ca-pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #1e2a44);
+  background: var(--surface-2, #1a2438);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+.app-ca-pick.is-on {
+  border-color: rgba(99, 102, 241, 0.55);
+  background: rgba(99, 102, 241, 0.08);
+}
+.app-ca-pick.is-off {
+  opacity: 0.7;
+}
+.app-ca-pick.is-focus:not(.is-on) {
+  border-color: var(--border-strong, #2a3a5c);
+}
+.app-ca-pick-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 19px;
+}
+.app-ca-pick-name {
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+  overflow-wrap: anywhere;
+}
+.app-ca-pick-sub {
+  font-size: 12px;
+  color: var(--text-2, #94a3b8);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-ca-pick {
+    transition: none;
+  }
+}
+
+.app-ca-detail {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 7px 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-2, #1a2438);
+  font-size: 12.5px;
+  line-height: 19px;
+}
+.app-ca-detail dt {
+  color: var(--text-2, #94a3b8);
+}
+.app-ca-detail dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-fp-full.ant-typography {
+  font-size: 11.5px;
+  line-height: 18px;
+  word-break: break-all;
+  color: var(--text-2, #cbd5e1);
+}
+@media (max-width: 500px) {
+  .app-ca-detail {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .app-ca-detail dd + dt {
+    margin-top: 8px;
+  }
+}
+
+.app-ca-add-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border, #1e2a44);
+}
+/* A PEM line is 64 characters; at the dialog's width they fit unbroken only
+   a notch below body size. Wrapped, every line leaves a two-letter orphan. */
+.app-ca-add textarea.app-ca-mono {
+  font-size: 11.5px;
+  line-height: 17px;
+}
+/* Four filters with counts outgrow a phone; they scroll rather than spill
+   past the card's edge. */
+.app-ca-toolbar > .ant-segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-ca-toolbar > .ant-segmented::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 575px) {
+  .app-ca-drop-note {
+    text-align: left;
+  }
+  .app-ca-drop-sub {
+    margin-left: 0;
+  }
+}
+/* A narrow card (a phone, a squeezed window) cannot hold five columns; the
+   wide grid scrolled sideways and took the switch out of sight. Below this
+   width a row is the name and its switch, with the key and the date under
+   the name; the fingerprint is a hover away on wider screens and dropped
+   here. Keyed to the card, like the other settings rows. */
+@container settings-group (max-width: 700px) {
+  .app-ca-grid {
+    min-width: 0;
+  }
+  .app-ca-th {
+    display: none;
+  }
+  .app-ca-tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name name sw'
+      'key until sw';
+    gap: 2px 10px;
+    padding: 10px 14px;
+  }
+  .app-ca-td-name {
+    grid-area: name;
+  }
+  .app-ca-td-key {
+    grid-area: key;
+  }
+  .app-ca-td-until {
+    grid-area: until;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+  }
+  .app-ca-td-sw {
+    grid-area: sw;
+  }
+  .app-ca-td-fp {
+    display: none;
+  }
+  .app-ca-tr + .app-ca-tr {
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}

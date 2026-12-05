@@ -69,7 +69,7 @@ async fn profile(_user: AuthUser, Query(q): Query<ProfileQuery>) -> AppResult<Js
         ));
     }
 
-    let http = reqwest::Client::builder()
+    let http = crate::trust_store::http_client()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("build http client: {e}")))?;

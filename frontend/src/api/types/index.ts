@@ -97,3 +97,12 @@ export type {
   NodeUpdate,
   NodeView,
 } from './node';
+
+export type {
+  CertInfo,
+  CustomCa,
+  InspectedCert,
+  SystemRoot,
+  TrustStoreUpdate,
+  TrustStoreView,
+} from './trust';

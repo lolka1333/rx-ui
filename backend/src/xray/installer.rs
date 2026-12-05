@@ -116,7 +116,7 @@ pub fn default_install_dir(install_root: &Path) -> PathBuf {
 }
 
 fn http() -> anyhow::Result<reqwest::Client> {
-    reqwest::Client::builder()
+    crate::trust_store::http_client()
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_mins(1))
         .build()

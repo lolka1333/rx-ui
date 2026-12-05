@@ -178,6 +178,10 @@ async fn apply(state: AppState, file: PathBuf) -> AppResult<RestoreResult> {
     copy_rows(&state.db, &file).await?;
     let panel_restart = listener_fingerprint(&state.db).await? != listener_before;
     tracing::warn!("panel database restored from a backup");
+    // Before the core restarts below, so it comes up on the restored roots.
+    if let Err(e) = crate::trust_store::apply(&state.db).await {
+        tracing::warn!("trust store not applied after the restore: {e:#}");
+    }
     let xray_error = rebuild_xray(&state).await.err();
     Ok(RestoreResult {
         panel_restart,

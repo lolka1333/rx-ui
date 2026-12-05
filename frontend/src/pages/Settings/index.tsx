@@ -10,7 +10,13 @@
  * through.
  */
 import { Button, Tabs, Typography } from 'antd';
-import { ControlOutlined, LinkOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  AuditOutlined,
+  ControlOutlined,
+  LinkOutlined,
+  SafetyCertificateOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -23,12 +29,13 @@ import type { SettingsSection } from '@/stores/nav';
 import type { PanelSettings } from '@/api/types';
 import { AccessSection } from './AccessSection';
 import { AccountSection } from './AccountSection';
+import { RootCaSection } from './RootCaSection';
 import { SubscriptionSection } from './SubscriptionSection';
 import { TlsSection } from './TlsSection';
 import { XraySection, type XrayTab } from './XraySection';
 import type { DirtyHandle } from './dirty';
 
-type SectionKey = 'account' | 'access' | 'subscription' | 'xray' | 'tls';
+type SectionKey = 'account' | 'access' | 'subscription' | 'cas' | 'xray' | 'tls';
 
 // PanelSettings *_DEFAULTS and the whole-row PUT merge (`mergePanelSettings`)
 // live in `@/lib/panelSettings` — shared with the reverse-pair wizard, which
@@ -195,6 +202,13 @@ export function Settings({ section }: { section: SectionKey }) {
               forceRender: true,
               label: tabLabel(<LinkOutlined />, t('settings.navSubscription')),
               children: <SubscriptionSection onDirtyChange={onSubscriptionDirty} />,
+            },
+            {
+              key: 'cas',
+              forceRender: true,
+              label: tabLabel(<AuditOutlined />, t('settings.navCas')),
+              // Saves on every change, so it has no stake in the dirty bar.
+              children: <RootCaSection active={!isXray && panelTab === 'cas'} />,
             },
           ]}
         />

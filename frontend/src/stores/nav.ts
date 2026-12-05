@@ -24,6 +24,7 @@ export const SETTINGS_SECTIONS = [
   'access',
   'tls',
   'subscription',
+  'cas',
   'xray',
 ] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -63,8 +64,8 @@ export function settingsSectionOf(value: NavPage): SettingsSection | null {
 }
 
 /** The two settings destinations under the sidebar's "Settings" accordion:
- *  "panel" (account / access / TLS / subscription, in a tabbed container) and
- *  the standalone Xray page. True for the former. */
+ *  "panel" (account / access / TLS / subscription / root CAs, in a tabbed
+ *  container) and the standalone Xray page. True for the former. */
 export function isPanelSettingsPage(value: NavPage): boolean {
   return isSettingsPage(value) && value !== 'settings-xray';
 }

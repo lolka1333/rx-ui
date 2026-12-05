@@ -108,6 +108,7 @@ impl XrayController {
             state.started_at = Some(Utc::now());
             drop(state);
             tracing::info!("attached to existing xray pid {pid}");
+            crate::trust_store::note_core_adopted(process_env_var(pid, "SSL_CERT_FILE").as_deref());
             return Ok(());
         }
         self.start().await
@@ -118,15 +119,18 @@ impl XrayController {
         if state.child.is_some() || state.pid.is_some() {
             anyhow::bail!("xray already running");
         }
-        let mut child = Command::new(&self.binary)
-            .arg("run")
+        let mut cmd = Command::new(&self.binary);
+        cmd.arg("run")
             .arg("-config")
             .arg(&self.config_path)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             // Intentional: panel restart should NOT kill xray. Drop just detaches.
-            .kill_on_drop(false)
-            .spawn()?;
+            .kill_on_drop(false);
+        // The roots from Settings › Root CAs, read by the core once, at start.
+        let trust_tag = crate::trust_store::set_core_env(&mut cmd);
+        let mut child = cmd.spawn()?;
+        crate::trust_store::note_core_started(trust_tag);
 
         // Drain stdout/stderr line-by-line into the shared log buffer. The
         // tasks finish on their own when the pipes EOF (i.e. xray exits).
@@ -389,6 +393,23 @@ impl XrayController {
             proc.kill();
         }
     }
+}
+
+/// One variable from a running process's environment, if the OS lets the
+/// panel read it (same user, or root — the panel is either).
+fn process_env_var(pid: u32, name: &str) -> Option<String> {
+    let mut sys = process_table()?;
+    let pid = Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_environ(UpdateKind::Always),
+    );
+    let prefix = format!("{name}=");
+    sys.process(pid)?
+        .environ()
+        .iter()
+        .find_map(|kv| kv.to_str()?.strip_prefix(&prefix).map(str::to_owned))
 }
 
 /// sysinfo's process table, or `None` on a platform it has no backend for

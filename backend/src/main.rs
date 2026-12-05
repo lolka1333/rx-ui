@@ -15,6 +15,7 @@ mod security;
 mod static_assets;
 mod traffic;
 mod transports;
+mod trust_store;
 mod xray;
 
 use crate::{

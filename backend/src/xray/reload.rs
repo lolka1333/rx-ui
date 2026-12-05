@@ -21,6 +21,11 @@ use crate::{
 /// Otherwise we install the binary if missing, lay down the bootstrap config,
 /// and start the process.
 pub async fn bootstrap(state: &AppState) -> anyhow::Result<()> {
+    // The root-CA bundle has to exist before the core starts: one started
+    // without it would trust only the image's own roots until a restart.
+    if let Err(e) = crate::trust_store::apply(&state.db).await {
+        tracing::warn!("trust store not applied: {e:#}");
+    }
     // Match by absolute path so we never adopt an unrelated xray.exe that
     // happens to live elsewhere on the host (e.g. v2rayN's bundled copy
     // under `Downloads/v2rayN-...`) — taking that over would mean we'd

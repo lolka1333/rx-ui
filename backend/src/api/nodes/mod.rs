@@ -541,15 +541,24 @@ enum Calls {
 /// holds the connections to each node open from one beat to the next. A client
 /// built per call opened a new connection for every request — three every 15 s
 /// per node, each a line in the node's firewall log.
+///
+/// Rebuilt when Settings › Root CAs changes what the panel trusts: a client
+/// keeps the roots it was built with.
 fn pooled(calls: Calls, insecure_tls: bool) -> reqwest::Result<reqwest::Client> {
-    static CLIENTS: std::sync::LazyLock<
-        parking_lot::Mutex<HashMap<(Calls, bool), reqwest::Client>>,
-    > = std::sync::LazyLock::new(Default::default);
-    let mut clients = CLIENTS.lock();
+    type Pool = (u64, HashMap<(Calls, bool), reqwest::Client>);
+    static CLIENTS: std::sync::LazyLock<parking_lot::Mutex<Pool>> =
+        std::sync::LazyLock::new(Default::default);
+    let generation = crate::trust_store::generation();
+    let mut guard = CLIENTS.lock();
+    let (built_for, clients) = &mut *guard;
+    if *built_for != generation {
+        clients.clear();
+        *built_for = generation;
+    }
     if let Some(c) = clients.get(&(calls, insecure_tls)) {
         return Ok(c.clone());
     }
-    let builder = reqwest::Client::builder().danger_accept_invalid_certs(insecure_tls);
+    let builder = crate::trust_store::http_client().danger_accept_invalid_certs(insecure_tls);
     let client = match calls {
         Calls::Reads => builder.timeout(PROBE_TIMEOUT),
         Calls::Actions => builder
@@ -558,7 +567,7 @@ fn pooled(calls: Calls, insecure_tls: bool) -> reqwest::Result<reqwest::Client> 
     }
     .build()?;
     clients.insert((calls, insecure_tls), client.clone());
-    drop(clients);
+    drop(guard);
     Ok(client)
 }
 

@@ -225,7 +225,7 @@ impl Api {
         client_version: &'static str,
         user_agent: &str,
     ) -> anyhow::Result<Self> {
-        let http = reqwest::Client::builder()
+        let http = crate::trust_store::http_client()
             .user_agent(user_agent)
             // Registration is a few small round trips; a stuck one must not
             // hold the request handler open.

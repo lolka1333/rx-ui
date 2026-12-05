@@ -11,6 +11,7 @@ pub mod nodes;
 pub mod outbounds;
 pub mod settings;
 pub mod subscription;
+pub mod trust_store;
 pub mod xray;
 
 use crate::{AppState, static_assets};
@@ -54,6 +55,7 @@ pub fn router(state: AppState) -> Router {
         .nest("/api/node-key", nodes::key::routes())
         .nest("/api/outbounds", outbounds::routes())
         .nest("/api/settings", settings::routes())
+        .nest("/api/trust-store", trust_store::routes())
         .nest("/api/xray", xray::routes())
         // NOTE: the public `/sub` endpoint is intentionally NOT mounted here —
         // it's added at the ROOT in `build_router`, OUTSIDE the optional admin

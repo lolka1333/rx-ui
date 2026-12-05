@@ -93,6 +93,10 @@ sha2 = "0.11"
 # Signs over the aws-lc-rs provider already in the tree; with the defaults off
 # it does not pull in `ring`.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# Reading the certificates on Settings › Root CAs: names, dates, keys, whether
+# a certificate is a CA. Already in the lockfile as an optional rcgen dependency,
+# so it adds no new crates; parsing only, the verify features stay off.
+x509-parser = { version = "0.18", default-features = false }
 # `StreamExt::for_each_concurrent` for the traffic poller's bounded-concurrency
 # enforcement. Already in the tree via tonic/hyper; pinned here as a direct dep.
 futures-util = { version = "0.3", default-features = false, features = ["std"] }

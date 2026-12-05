@@ -129,13 +129,16 @@ async fn run(
         .map_err(|e| anyhow::anyhow!("scratch dir task failed: {e}"))??;
     let cfg_path = dir.path().join("probe.json");
     tokio::fs::write(&cfg_path, serde_json::to_vec(&cfg)?).await?;
-    let spawned = tokio::process::Command::new(binary)
-        .arg("run")
+    let mut cmd = tokio::process::Command::new(binary);
+    cmd.arg("run")
         .arg("-config")
         .arg(&cfg_path)
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
+        .stderr(std::process::Stdio::null());
+    // The roots as saved now, not as the live core loaded them: a CA just added
+    // on Settings › Root CAs can be tried here before the core is restarted.
+    crate::trust_store::set_core_env(&mut cmd);
+    let spawned = cmd.spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {

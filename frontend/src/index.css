@@ -56,6 +56,8 @@
 @import './styles/settings/dns.css';
 /* Routing tab: the dense variant of the settings rows, and the rule list. */
 @import './styles/settings/routing.css';
+/* Root CAs tab: the summary strip, the restart banner, the CA rows and drop target, the system-roots table, and the add dialog. */
+@import './styles/settings/trust.css';
 /* The live xray status dot. */
 @import './styles/status.css';
 /* Nodes page: the row's expand toggle and the "newer xray" mark. */
