@@ -26,9 +26,17 @@
 [data-theme='darker'] .app-settings-tabs.ant-tabs {
   background: #121212;
 }
+/* The side inset is a margin, not padding: antd sizes its scroll window from
+   the nav's offsetWidth, padding included, so with padding the last tab
+   scrolled 24px short and hid under the "more" button on a phone. The
+   hairline under the tabs is stretched back over the margin. */
 .app-settings-tabs > .ant-tabs-nav {
-  margin: 0;
-  padding: 2px 12px 0;
+  margin: 0 12px;
+  padding: 2px 0 0;
+}
+.app-settings-tabs > .ant-tabs-nav::before {
+  left: -12px;
+  right: -12px;
 }
 .app-settings-tab {
   display: inline-flex;
