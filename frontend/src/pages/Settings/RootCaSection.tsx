@@ -12,11 +12,9 @@
 import { App, Button, Input, Pagination, Popconfirm, Segmented, Switch, Tooltip } from 'antd';
 import {
   AuditOutlined,
-  CloudUploadOutlined,
   DeleteOutlined,
   DownloadOutlined,
-  FileProtectOutlined,
-  GlobalOutlined,
+  FolderOpenOutlined,
   InfoCircleOutlined,
   LoadingOutlined,
   PlusOutlined,
@@ -182,14 +180,6 @@ export function RootCaSection({ active }: { active: boolean }) {
     onError: (err: unknown) => message.error(apiErrorMessage(err) ?? t('common.error')),
   });
 
-  const bundle = useMutation({
-    mutationFn: async () =>
-      (await apiClient.get<string>('/trust-store/bundle', { responseType: 'text' })).data,
-    onSuccess: (text) => saveText(text, 'ca-bundle.pem'),
-    onError: (err: unknown) =>
-      message.error(apiErrorMessage(err) ?? t('trust.bundleDownloadError')),
-  });
-
   // The add dialog: opened from the buttons on an empty form, or from a drop
   // on the page with the certificates already read.
   const [addOpen, setAddOpen] = useState(false);
@@ -236,8 +226,6 @@ export function RootCaSection({ active }: { active: boolean }) {
       <LoadStale state={state} />
       {view && (
         <div className="app-ca-page app-content-reveal">
-          <Summary view={view} onDownload={() => bundle.mutate()} downloading={bundle.isPending} />
-
           {!view.core_applies && (
             <div className="app-ca-note is-info" role="note">
               <InfoCircleOutlined aria-hidden="true" />
@@ -267,14 +255,9 @@ export function RootCaSection({ active }: { active: boolean }) {
 
           <div className="app-settings-fieldgroup">
             <div className="app-ca-head">
-              <h2 className="app-settings-fieldgroup-title">
-                {t('trust.customTitle')}
-                <span className="app-settings-fieldgroup-sub">{t('trust.customSub')}</span>
-              </h2>
+              <h2 className="app-settings-fieldgroup-title">{t('trust.customTitle')}</h2>
+              {/* One way in: fetching from a server is a tab of the same dialog. */}
               <div className="app-ca-head-actions">
-                <Button icon={<GlobalOutlined />} onClick={() => openAdd('server')}>
-                  {t('trust.fetchFromServer')}
-                </Button>
                 <Button type="primary" icon={<PlusOutlined />} onClick={() => openAdd('paste')}>
                   {t('trust.addCa')}
                 </Button>
@@ -301,9 +284,11 @@ export function RootCaSection({ active }: { active: boolean }) {
                   }
                 />
               ))}
-              <DropRow
+              <AddTarget
+                empty={view.custom.length === 0}
                 busy={inspect.isPending}
                 onPem={(pem, mode) => inspect.mutate({ pem, mode })}
+                onOpen={() => openAdd('paste')}
               />
             </div>
           </div>
@@ -368,87 +353,6 @@ function isDefault(v: TrustStoreView): boolean {
   return v.custom.length === 0 && v.disabled_system.length === 0 && v.system_roots && v.for_panel;
 }
 
-/** One line on what the store holds, where the image's roots came from, and
- *  the whole set in force as a file. */
-function Summary({
-  view,
-  onDownload,
-  downloading,
-}: {
-  view: TrustStoreView;
-  onDownload: () => void;
-  downloading: boolean;
-}) {
-  const { t } = useTranslation();
-  const sysOn = view.system.filter((r) => r.enabled).length;
-  const customOn = view.custom.filter((c) => c.enabled).length;
-  const trusted = (view.system_roots ? sysOn : 0) + customOn;
-  const disabled = view.system.length - sysOn + (view.custom.length - customOn);
-  const expired =
-    view.system.filter((r) => isExpired(r.cert)).length +
-    view.custom.filter((c) => isExpired(c.cert)).length;
-  // No bundle to read (Windows, macOS): the system roots are the OS's own and
-  // cannot be counted, so a "0 trusted" would be plainly wrong.
-  const osRoots = view.system.length === 0 && view.system_roots;
-  const live = view.restart_required ? 'pending' : trusted > 0 || osRoots ? 'on' : 'off';
-  return (
-    <div className="app-ca-ribbon">
-      <span className="app-ca-live" data-state={live} aria-hidden="true" />
-      {osRoots ? (
-        <span className="app-ca-rb-main">{t('trust.sumOsRoots')}</span>
-      ) : (
-        <>
-          <span className="app-ca-rb-main">{t('trust.sumTrusted', { count: trusted })}</span>
-          <span className="app-ca-sep" aria-hidden="true">·</span>
-          <span>{t('trust.sumSystem', { count: view.system.length })}</span>
-        </>
-      )}
-      <span className="app-ca-sep" aria-hidden="true">·</span>
-      <span>{t('trust.sumCustom', { count: view.custom.length })}</span>
-      {disabled > 0 && (
-        <>
-          <span className="app-ca-sep" aria-hidden="true">·</span>
-          <span>{t('trust.sumDisabled', { count: disabled })}</span>
-        </>
-      )}
-      {expired > 0 && (
-        <>
-          <span className="app-ca-sep" aria-hidden="true">·</span>
-          <span className="app-ca-bad">{t('trust.sumExpired', { count: expired })}</span>
-        </>
-      )}
-      <span className="app-ca-rb-end">
-        {/* The file itself is the button: what it holds is named by what it
-            is, and where the image's roots came from waits in the tooltip
-            rather than taking a third of the strip. */}
-        <Tooltip
-          title={
-            view.system_source
-              ? t('trust.bundleHintSource', { source: view.system_source })
-              : t('trust.bundleHint')
-          }
-        >
-          <button
-            type="button"
-            className="app-ca-file"
-            onClick={onDownload}
-            disabled={downloading}
-            aria-label={t('trust.downloadBundle')}
-          >
-            <FileProtectOutlined className="app-ca-file-ic" aria-hidden="true" />
-            <span className="app-ca-mono">ca-bundle.pem</span>
-            {downloading ? (
-              <LoadingOutlined className="app-ca-file-ic" aria-hidden="true" />
-            ) : (
-              <DownloadOutlined className="app-ca-file-ic" aria-hidden="true" />
-            )}
-          </button>
-        </Tooltip>
-      </span>
-    </div>
-  );
-}
-
 function CustomRow({
   ca,
   onToggle,
@@ -468,62 +372,81 @@ function CustomRow({
       <span className="app-ca-tile" aria-hidden="true">
         <AuditOutlined />
       </span>
-      <div className="app-ca-row-text">
-        <div className="app-ca-row-name">
-          <span className="app-ca-row-title">{c.name}</span>
-          <ExpiryBadge cert={c} />
-          {!ca.enabled && <span className="app-ca-badge">{t('trust.disabledBadge')}</span>}
+      {/* The switch alone sits on the right; the rarer download and delete
+          live under the text, so nothing drops under it on a narrow card. */}
+      <div className="app-ca-row-body">
+        <div className="app-ca-row-text">
+          <div className="app-ca-row-name">
+            <span className="app-ca-row-title">{c.name}</span>
+            <ExpiryBadge cert={c} />
+            {!ca.enabled && <span className="app-ca-badge">{t('trust.disabledBadge')}</span>}
+          </div>
+          <div className="app-ca-row-meta">
+            {[role, c.key, t('trust.validUntil', { date: fmtCertDate(c.not_after, i18n.language) })]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+          <Tooltip title={c.fingerprint} placement="bottomLeft">
+            <div className="app-ca-row-fp app-ca-mono">
+              SHA-256 {shortFingerprint(c.fingerprint)}
+            </div>
+          </Tooltip>
         </div>
-        <div className="app-ca-row-meta">
-          {[role, c.key, t('trust.validUntil', { date: fmtCertDate(c.not_after, i18n.language) })]
-            .filter(Boolean)
-            .join(' · ')}
-        </div>
-        <Tooltip title={c.fingerprint} placement="bottomLeft">
-          <div className="app-ca-row-fp app-ca-mono">SHA-256 {shortFingerprint(c.fingerprint)}</div>
-        </Tooltip>
-      </div>
-      <div className="app-ca-row-actions">
-        <Tooltip title={t('trust.downloadPem')}>
+        <div className="app-ca-row-actions">
           <Button
-            aria-label={t('trust.downloadPem')}
+            size="small"
             icon={<DownloadOutlined />}
             onClick={() => saveText(ca.pem, pemFileName(c))}
-          />
-        </Tooltip>
-        <Popconfirm
-          title={t('trust.removeConfirm', { name: c.name })}
-          okText={t('common.delete')}
-          okButtonProps={{ danger: true }}
-          cancelText={t('common.cancel')}
-          onConfirm={onRemove}
-        >
-          <Button danger aria-label={t('common.delete')} icon={<DeleteOutlined />} />
-        </Popconfirm>
-        <Switch
-          checked={ca.enabled}
-          onChange={onToggle}
-          aria-label={t('trust.trustSwitch', { name: c.name })}
-        />
+          >
+            {t('trust.downloadPem')}
+          </Button>
+          <Popconfirm
+            title={t('trust.removeConfirm', { name: c.name })}
+            okText={t('common.delete')}
+            okButtonProps={{ danger: true }}
+            cancelText={t('common.cancel')}
+            onConfirm={onRemove}
+          >
+            <Button size="small" danger icon={<DeleteOutlined />}>
+              {t('common.delete')}
+            </Button>
+          </Popconfirm>
+        </div>
       </div>
+      <Switch
+        className="app-ca-row-switch"
+        checked={ca.enabled}
+        onChange={onToggle}
+        aria-label={t('trust.trustSwitch', { name: c.name })}
+      />
     </div>
   );
 }
 
-/** The resting place to drop or paste a certificate straight onto the page;
- *  clicking it picks files. What arrives is read first and offered in the add
- *  dialog — nothing is stored from here directly. */
-function DropRow({
+/** Where a certificate is dropped or pasted straight onto the page. With no
+ *  CAs of the operator's own yet it is the whole card — a centred invitation,
+ *  clicking it picks files; once there are some it is one more row at the foot
+ *  of the list, shaped like them, which opens the add dialog and has a file
+ *  button of its own. Either way what arrives is read first and offered in the
+ *  dialog: nothing is stored from here directly. */
+function AddTarget({
+  empty,
   busy,
   onPem,
+  onOpen,
 }: {
+  empty: boolean;
   busy: boolean;
   onPem: (pem: string, mode: AddMode) => void;
+  onOpen: () => void;
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [dragOver, setDragOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const pickFiles = () => {
+    if (!busy) input.current?.click();
+  };
   const readFiles = async (files: FileList | File[]) => {
     const list = Array.from(files);
     if (list.length === 0) return;
@@ -533,56 +456,107 @@ function DropRow({
       message.error(t('trust.fileUnreadable'));
     }
   };
-  const onDrop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    setDragOver(false);
-    if (e.dataTransfer.files.length > 0) {
-      void readFiles(e.dataTransfer.files);
-      return;
-    }
-    const text = e.dataTransfer.getData('text/plain').trim();
-    if (text) onPem(text, 'paste');
-  };
-  const onPaste = (e: ClipboardEvent<HTMLElement>) => {
-    const text = e.clipboardData.getData('text/plain').trim();
-    if (text) {
+  const dropProps = {
+    onDragOver: (e: DragEvent<HTMLElement>) => {
       e.preventDefault();
-      onPem(text, 'paste');
-    }
+      setDragOver(true);
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => {
+      // Moving onto a child fires a leave on the parent; only leaving the
+      // target itself ends the highlight.
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+    },
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      e.preventDefault();
+      setDragOver(false);
+      if (busy) return;
+      if (e.dataTransfer.files.length > 0) {
+        void readFiles(e.dataTransfer.files);
+        return;
+      }
+      const text = e.dataTransfer.getData('text/plain').trim();
+      if (text) onPem(text, 'paste');
+    },
+    onPaste: (e: ClipboardEvent<HTMLElement>) => {
+      const text = e.clipboardData.getData('text/plain').trim();
+      if (text && !busy) {
+        e.preventDefault();
+        onPem(text, 'paste');
+      }
+    },
   };
-  return (
-    <div className="app-ca-drop-row">
-      <button
-        type="button"
-        className={`app-ca-drop${dragOver ? ' is-drag' : ''}`}
-        onClick={() => input.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
+  const fileInput = (
+    <input
+      ref={input}
+      type="file"
+      multiple
+      accept=".pem,.crt,.cer,.der,.ca-bundle"
+      hidden
+      onChange={(e) => {
+        if (e.target.files) void readFiles(e.target.files);
+        e.target.value = '';
+      }}
+    />
+  );
+
+  if (empty) {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        aria-busy={busy}
+        className={`app-ca-empty-drop${dragOver ? ' is-drag' : ''}`}
+        onClick={pickFiles}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            pickFiles();
+          }
         }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={onDrop}
-        onPaste={onPaste}
-        disabled={busy}
+        {...dropProps}
       >
-        <span className="app-ca-drop-ic" aria-hidden="true">
-          <CloudUploadOutlined />
+        <span className="app-ca-empty-tile" aria-hidden="true">
+          {busy ? <LoadingOutlined /> : <AuditOutlined />}
         </span>
-        <span className="app-ca-drop-pem app-ca-mono">-----BEGIN CERTIFICATE-----</span>
-        <span className="app-ca-drop-sub">{t('trust.dropHint')}</span>
-      </button>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        accept=".pem,.crt,.cer,.der,.ca-bundle"
-        hidden
-        onChange={(e) => {
-          if (e.target.files) void readFiles(e.target.files);
-          e.target.value = '';
+        <span className="app-ca-empty-title">{t('trust.emptyTitle')}</span>
+        <span className="app-ca-empty-body">{t('trust.emptyBody')}</span>
+        {fileInput}
+      </div>
+    );
+  }
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-busy={busy}
+      className={`app-ca-addrow${dragOver ? ' is-drag' : ''}`}
+      onClick={() => !busy && onOpen()}
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      {...dropProps}
+    >
+      <span className="app-ca-addtile" aria-hidden="true">
+        {busy ? <LoadingOutlined /> : <PlusOutlined />}
+      </span>
+      <span className="app-ca-addrow-text">
+        <span className="app-ca-addrow-title">{t('trust.addRowTitle')}</span>
+        <span className="app-ca-addrow-sub">{t('trust.addRowSub')}</span>
+      </span>
+      <Button
+        icon={<FolderOpenOutlined />}
+        disabled={busy}
+        onClick={(e) => {
+          e.stopPropagation();
+          pickFiles();
         }}
-      />
-      <div className="app-ca-drop-note">{t('trust.dropNote')}</div>
+      >
+        {t('trust.pickFile')}
+      </Button>
+      {fileInput}
     </div>
   );
 }
@@ -629,10 +603,7 @@ function SystemGroup({
 
   return (
     <div className="app-settings-fieldgroup">
-      <h2 className="app-settings-fieldgroup-title">
-        {t('trust.systemTitle')}
-        <span className="app-settings-fieldgroup-sub">{t('trust.systemSub')}</span>
-      </h2>
+      <h2 className="app-settings-fieldgroup-title">{t('trust.systemTitle')}</h2>
       <div className="app-settings-group">
         {view.system.length === 0 ? (
           <div className="app-ca-empty">

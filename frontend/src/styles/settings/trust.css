@@ -1,5 +1,5 @@
 /* ====================================================================
-   Root CAs tab — the summary strip, the restart banner, the operator's own
+   Root CAs tab — the notes and the restart banner, the operator's own
    CAs with their drop target, the table of the image's roots, and the add
    dialog. The cards are ordinary settings groups (fill, radius and themes
    come from `.app-settings-group`); what lives here is their insides.
@@ -20,41 +20,6 @@
   font-family: var(--font-mono);
 }
 
-/* ── Summary strip ─────────────────────────────────────────────────── */
-.app-ca-ribbon {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding: 10px 14px;
-  background: var(--surface-2, #1a2438);
-  border: 1px solid var(--border, #1e2a44);
-  border-radius: 12px;
-  font-size: 12.5px;
-  color: var(--text-2, #94a3b8);
-}
-.app-ca-live {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-3, #64748b);
-}
-.app-ca-live[data-state='on'] {
-  background: #22c55e;
-  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.15);
-}
-.app-ca-live[data-state='pending'] {
-  background: #f59e0b;
-  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
-}
-.app-ca-rb-main {
-  font-weight: 500;
-  color: var(--text, #f1f5f9);
-}
-.app-ca-sep {
-  color: var(--text-3, #64748b);
-}
 .app-ca-bad {
   color: #f87171;
 }
@@ -68,49 +33,6 @@
 [data-theme='dark'] .app-ca-warn,
 [data-theme='darker'] .app-ca-warn {
   color: #fcd34d;
-}
-.app-ca-rb-end {
-  margin-left: auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.app-ca-file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  padding: 2px 10px;
-  border-radius: 20px;
-  border: 1px solid var(--border-strong, #2a3a5c);
-  background: var(--bg, #0b1220);
-  color: var(--text-2, #cbd5e1);
-  font-size: 11.5px;
-  line-height: 18px;
-  cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
-.app-ca-file .app-ca-file-ic {
-  font-size: 12px;
-  color: #818cf8;
-}
-.app-ca-file:hover,
-.app-ca-file:focus-visible {
-  border-color: var(--accent, #6366f1);
-  color: var(--text, #f1f5f9);
-  outline: none;
-}
-.app-ca-file:disabled {
-  cursor: progress;
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-ca-file {
-    transition: none;
-  }
 }
 
 /* ── Notes and the restart banner ──────────────────────────────────── */
@@ -220,11 +142,23 @@
 }
 
 /* ── The operator's own CAs ────────────────────────────────────────── */
+/* Only the switch is on the right, level with the name; download and
+   delete are a line of their own under the text. Nothing wraps under
+   anything: the text gives way (the name wraps, the fingerprint trims). */
 .app-ca-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 16px;
+  align-items: flex-start;
+  gap: 14px;
+}
+.app-ca-row-body {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.app-ca-row-switch {
+  flex: none;
 }
 .app-ca-row.is-disabled .app-ca-tile,
 .app-ca-row.is-disabled .app-ca-row-text {
@@ -244,7 +178,6 @@
   border: 1px solid rgba(99, 102, 241, 0.26);
 }
 .app-ca-row-text {
-  flex: 1 1 300px;
   min-width: 0;
 }
 .app-ca-row-name {
@@ -275,11 +208,8 @@
 }
 .app-ca-row-actions {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
-}
-.app-ca-row-actions .ant-switch {
-  margin-left: 6px;
 }
 
 .app-ca-badge {
@@ -321,7 +251,7 @@
   color: #86efac;
 }
 
-/* Drop target at the foot of the list. */
+/* Drop target on the add dialog's file tab. */
 .app-ca-drop {
   width: 100%;
   display: flex;
@@ -364,22 +294,116 @@
   color: #818cf8;
   background: rgba(99, 102, 241, 0.12);
 }
-.app-ca-drop-pem {
-  font-size: 11.5px;
-}
-.app-ca-drop-sub {
-  margin-left: auto;
-  font-size: 11.5px;
-}
-.app-ca-drop-note {
-  margin-top: 6px;
-  font-size: 11.5px;
-  line-height: 17px;
-  color: var(--text-2, #94a3b8);
-  text-align: right;
-}
 @media (prefers-reduced-motion: reduce) {
   .app-ca-drop {
+    transition: none;
+  }
+}
+
+/* The way in on the page itself. With no CAs yet: a centred invitation that
+   is the whole card. With some: one more row at the foot of the list, shaped
+   like the CA rows above it. Both light up while a file is dragged over. */
+.app-settings-group > .app-ca-empty-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 18px;
+  text-align: center;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.15s ease;
+}
+.app-ca-empty-tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  color: #818cf8;
+  background: rgba(99, 102, 241, 0.08);
+  border: 1px dashed rgba(99, 102, 241, 0.45);
+}
+.app-ca-empty-title {
+  font-weight: 500;
+  color: var(--text, #f1f5f9);
+}
+.app-ca-empty-body {
+  max-width: 400px;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--text-2, #94a3b8);
+}
+
+.app-settings-group > .app-ca-addrow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  outline: none;
+  transition: background-color 0.15s ease;
+}
+.app-ca-addtile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  color: var(--text-3, #64748b);
+  border: 1px dashed var(--border-strong, #2a3a5c);
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+.app-ca-addrow-text {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-ca-addrow-title {
+  font-size: 14px;
+  color: var(--text-2, #cbd5e1);
+}
+.app-ca-addrow-sub {
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--text-2, #94a3b8);
+}
+.app-settings-group > .app-ca-addrow:hover,
+.app-settings-group > .app-ca-empty-drop:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+[data-theme='light'] .app-settings-group > .app-ca-addrow:hover,
+[data-theme='light'] .app-settings-group > .app-ca-empty-drop:hover {
+  background: rgba(15, 23, 42, 0.03);
+}
+.app-ca-addrow:hover .app-ca-addtile,
+.app-ca-addrow:focus-visible .app-ca-addtile,
+.app-ca-addrow.is-drag .app-ca-addtile {
+  color: #818cf8;
+  border-color: rgba(99, 102, 241, 0.6);
+}
+.app-settings-group > .app-ca-addrow:focus-visible,
+.app-settings-group > .app-ca-empty-drop:focus-visible,
+.app-settings-group > .app-ca-addrow.is-drag,
+.app-settings-group > .app-ca-empty-drop.is-drag {
+  background: rgba(99, 102, 241, 0.08);
+  box-shadow: inset 0 0 0 2px rgba(99, 102, 241, 0.55);
+}
+.app-ca-addrow[aria-busy='true'],
+.app-ca-empty-drop[aria-busy='true'] {
+  cursor: progress;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-settings-group > .app-ca-addrow,
+  .app-settings-group > .app-ca-empty-drop,
+  .app-ca-addtile {
     transition: none;
   }
 }
@@ -525,6 +549,14 @@
 .app-ca-opt .app-field-desc {
   max-width: 86ch;
 }
+/* A switch fits beside its name at any width, as on the other tabs; only the
+   reset row, with a full button, may drop its control onto a line of its own. */
+.app-ca-opt.app-field-switch {
+  flex-wrap: nowrap;
+}
+.app-ca-opt.app-field-switch > .app-field-label {
+  flex-basis: 0;
+}
 .app-settings-group > .app-ca-opt.app-field-switch {
   cursor: pointer;
   transition: background-color 0.15s ease;
@@ -607,7 +639,6 @@
   color: var(--text, #f1f5f9);
 }
 .app-ca-drop-tall .app-ca-drop-sub {
-  margin-left: 0;
   font-size: 12px;
 }
 
@@ -721,14 +752,6 @@
 .app-ca-toolbar > .ant-segmented::-webkit-scrollbar {
   display: none;
 }
-@media (max-width: 575px) {
-  .app-ca-drop-note {
-    text-align: left;
-  }
-  .app-ca-drop-sub {
-    margin-left: 0;
-  }
-}
 /* A narrow card (a phone, a squeezed window) cannot hold five columns; the
    wide grid scrolled sideways and took the switch out of sight. Below this
    width a row is the name and its switch, with the key and the date under
@@ -770,5 +793,14 @@
   }
   .app-ca-tr + .app-ca-tr {
     border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* On a phone the tiles of the CA rows and the add row give their width to
+   the text, so the buttons fit side by side instead of stacking. */
+@container settings-group (max-width: 460px) {
+  .app-ca-row .app-ca-tile,
+  .app-ca-addtile {
+    display: none;
   }
 }
