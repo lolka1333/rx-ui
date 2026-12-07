@@ -162,7 +162,8 @@ export function SubscriptionSection({
               subscriptions are off — they keep their stored value
               (so flipping the switch back on restores the config),
               just become read-only while disabled. One watcher wraps both
-              groups since every dependent field shares the same gate. */}
+              groups since every dependent field shares the same gate — all
+              but the share-link host, which is not the subscription's. */}
           <Form.Item
             shouldUpdate={(p, n) =>
               p.sub_enabled !== n.sub_enabled || p.sub_port !== n.sub_port
@@ -199,10 +200,11 @@ export function SubscriptionSection({
                         },
                       ]}
                     >
-                      <Input
-                        placeholder={t('settings.subHostOverridePlaceholder')}
-                        disabled={!enabled}
-                      />
+                      {/* Never gated: every share-link dials this host, the
+                          ones copied from the UI and the ones a node hands
+                          the main panel, with this panel's own subscription
+                          on or off. */}
+                      <Input placeholder={t('settings.subHostOverridePlaceholder')} />
                     </Form.Item>
                     <Form.Item
                       name="sub_link_host"
