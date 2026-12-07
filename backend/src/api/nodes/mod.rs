@@ -44,6 +44,9 @@ use std::{
 /// Long enough for a distant server on a bad route, short enough that a list
 /// with a dead node still renders promptly.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Handshakes one round-trip measurement times back to back; the fastest is
+/// the answer (see [`handshake_ms`]).
+const HANDSHAKE_SAMPLES: usize = 3;
 /// For an action the operator started and waits on: a write that touches many
 /// rows, an xray restart on the node. Connecting is still bounded by
 /// [`PROBE_TIMEOUT`], so a dead node fails as fast as on a list.
@@ -491,7 +494,8 @@ pub async fn probe(base: &str, api_key: &str, insecure_tls: bool) -> NodeStatus 
 }
 
 /// The round trip to the node's address, as `ping` shows it: how long a TCP
-/// handshake there takes, which the node's kernel answers by itself. Timing
+/// handshake there takes, which the node's kernel answers by itself — the
+/// fastest of a few, so an idle path's wake-up is not the figure. Timing
 /// the dashboard request instead counted a fresh connection's handshake, the
 /// request itself and the node building its answer — twice the ping and more
 /// (80 ms on a 36 ms route). `None` when the address does not resolve or does
@@ -511,12 +515,27 @@ async fn handshake_ms(base: &str) -> Option<u32> {
         .ok()?
         .ok()?
         .next()?;
-    let started = Instant::now();
-    tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(addr))
-        .await
-        .ok()?
-        .ok()?;
-    u32::try_from(started.elapsed().as_millis()).ok()
+    // The first handshake also pays whatever an idle path charges to wake up
+    // — a tunnel that dozes between polls (Cloudflare's Zero Trust client
+    // sends its first packet after a quiet spell some 100 ms late), a NAT or
+    // conntrack entry made afresh — which `ping` shows as one slow line among
+    // fast ones. Timing that one alone put the route's cold start on the list
+    // every poll, so a few go back to back and the fastest is the round trip.
+    let mut best: Option<u32> = None;
+    for _ in 0..HANDSHAKE_SAMPLES {
+        let started = Instant::now();
+        let connected = tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(addr))
+            .await
+            .is_ok_and(|r| r.is_ok());
+        if !connected {
+            // The first one failing means no direct way there; a later one
+            // failing leaves what was already timed.
+            break;
+        }
+        let ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        best = Some(best.map_or(ms, |b| b.min(ms)));
+    }
+    best
 }
 
 /// The client every request to a node goes through: bounded, and lenient about
@@ -631,7 +650,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn the_ping_is_one_handshake_and_a_closed_port_has_none() {
+    async fn the_ping_is_a_handshake_and_a_closed_port_has_none() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         // No HTTP is spoken: the listener never accepts, the kernel answers.
