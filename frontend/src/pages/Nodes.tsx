@@ -15,6 +15,7 @@ import {
   Grid,
   Input,
   Modal,
+  Pagination,
   Popover,
   Switch,
   Table,
@@ -787,6 +788,9 @@ const CLIENT_COLUMNS =
 /** What the columns need at least, gaps (5 × 12) included: a narrower row
  *  scrolls sideways, its lines drawn the whole way. */
 const CLIENT_MIN_WIDTH = 140 + 180 + 150 + 90 + 160 + 5 * 12;
+/** The client list's pages: the Clients tab's sizes and default. */
+const CLIENT_PAGE_SIZES = [10, 25, 50, 100];
+const CLIENT_PAGE_SIZE = 25;
 /** Between two inbound chips. */
 const CHIP_GAP = 4;
 /** An expiry this close shows amber. */
@@ -960,6 +964,11 @@ function NodeClients({
   const sorted = [...rows].sort(
     (a, b) => Number(b.share.online) - Number(a.share.online) || a.email.localeCompare(b.email),
   );
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(CLIENT_PAGE_SIZE);
+  // Held in range: clients that leave the node can take the last page with them.
+  const current = Math.min(page, Math.max(1, Math.ceil(sorted.length / pageSize)));
+  const shown = sorted.slice((current - 1) * pageSize, current * pageSize);
   const head = { fontSize: 11, color: token.colorTextTertiary };
   const muted = { fontSize: 11, color: token.colorTextTertiary };
   const offPill = (reason: string) =>
@@ -974,166 +983,187 @@ function NodeClients({
     // Zero width with a full-width floor: the list takes the row as wide as the
     // table is, and never makes the table wider. Without it a client with many
     // long inbound tags stretched the whole table past the screen, every node
-    // column with it. What does not fit scrolls here, sideways.
-    <div style={{ width: 0, minWidth: '100%', overflowX: 'auto', padding }}>
-      <div style={{ minWidth: CLIENT_MIN_WIDTH, fontSize: 12 }}>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: CLIENT_COLUMNS,
-            gap: 12,
-            padding: '0 0 8px',
-            borderBottom: `1px solid ${token.colorBorderSecondary}`,
-          }}
-        >
-          <span style={head}>{t('nodes.list.client')}</span>
-          <span style={head}>{t('nodes.list.inbounds')}</span>
-          <span style={head}>{t('nodes.list.traffic')}</span>
-          <span style={head}>{t('nodes.list.expires')}</span>
-          <span style={head}>{t('nodes.list.now')}</span>
-        </div>
-        {sorted.map(({ email, share }, i) => {
-          const terms = termsOf(nodeRows.get(email) ?? [], inboundTag);
-          const here = share.uplink_total + share.downlink_total;
-          const total = totals[email]
-            ? totals[email].uplink_total + totals[email].downlink_total
-            : here;
-          const pct = terms.limit ? Math.min(100, (total / terms.limit) * 100) : 0;
-          const fill = pct >= 100 ? token.colorError : pct >= 80 ? token.colorWarning : token.colorPrimary;
-          const expires = terms.expiresAt ? dayjs.utc(terms.expiresAt).local() : null;
-          const left = expires ? expires.diff(dayjs()) : null;
-          const moving = share.uplink_bps > 0 || share.downlink_bps > 0;
-          return (
-            <div
-              key={email}
-              className="app-node-client"
-              style={
-                {
-                  display: 'grid',
-                  gridTemplateColumns: CLIENT_COLUMNS,
-                  gap: 12,
-                  alignItems: 'center',
-                  padding: '9px 0',
-                  borderBottom:
-                    i < sorted.length - 1 ? `1px solid ${token.colorFillSecondary}` : undefined,
-                  // One after another as the list opens; a long list stops
-                  // waiting after the first dozen.
-                  '--i': Math.min(i, 12),
-                } as CSSProperties
-              }
-            >
-              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                <Dot
-                  color={share.online ? token.colorSuccess : 'var(--text-3)'}
-                  label={share.online ? t('clients.statusOnline') : t('clients.statusOffline')}
-                />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {email}
-                </span>
-                {!localEmails.has(email) && (
-                  <Tooltip title={t('nodes.onlyOnNode')}>
-                    <span>
-                      <Pill fg={token.colorWarningText} bg={token.colorWarningBg}>
-                        {t('nodes.onlyOnNodeShort')}
-                      </Pill>
-                    </span>
-                  </Tooltip>
-                )}
-              </span>
-
-              <InboundChips tags={terms.inbounds} />
-
-              <Tooltip
-                title={
-                  <>
-                    {t('nodes.list.here', {
-                      up: fmtBytes(share.uplink_total),
-                      down: fmtBytes(share.downlink_total),
-                    })}
-                    {terms.limit != null && (
-                      <>
-                        <br />
-                        {t('nodes.list.limitEverywhere')}
-                      </>
-                    )}
-                  </>
+    // column with it. What does not fit scrolls sideways, the pager below stays.
+    <div style={{ width: 0, minWidth: '100%', padding }}>
+      <div style={{ overflowX: 'auto' }}>
+        <div style={{ minWidth: CLIENT_MIN_WIDTH, fontSize: 12 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: CLIENT_COLUMNS,
+              gap: 12,
+              padding: '0 0 8px',
+              borderBottom: `1px solid ${token.colorBorderSecondary}`,
+            }}
+          >
+            <span style={head}>{t('nodes.list.client')}</span>
+            <span style={head}>{t('nodes.list.inbounds')}</span>
+            <span style={head}>{t('nodes.list.traffic')}</span>
+            <span style={head}>{t('nodes.list.expires')}</span>
+            <span style={head}>{t('nodes.list.now')}</span>
+          </div>
+          {shown.map(({ email, share }, i) => {
+            const terms = termsOf(nodeRows.get(email) ?? [], inboundTag);
+            const here = share.uplink_total + share.downlink_total;
+            const total = totals[email]
+              ? totals[email].uplink_total + totals[email].downlink_total
+              : here;
+            const pct = terms.limit ? Math.min(100, (total / terms.limit) * 100) : 0;
+            const fill = pct >= 100 ? token.colorError : pct >= 80 ? token.colorWarning : token.colorPrimary;
+            const expires = terms.expiresAt ? dayjs.utc(terms.expiresAt).local() : null;
+            const left = expires ? expires.diff(dayjs()) : null;
+            const moving = share.uplink_bps > 0 || share.downlink_bps > 0;
+            return (
+              <div
+                key={email}
+                className="app-node-client"
+                style={
+                  {
+                    display: 'grid',
+                    gridTemplateColumns: CLIENT_COLUMNS,
+                    gap: 12,
+                    alignItems: 'center',
+                    padding: '9px 0',
+                    borderBottom:
+                      i < shown.length - 1 ? `1px solid ${token.colorFillSecondary}` : undefined,
+                    // One after another as the list opens; a long list stops
+                    // waiting after the first dozen.
+                    '--i': Math.min(i, 12),
+                  } as CSSProperties
                 }
               >
-                <span
-                  style={{
-                    minWidth: 0,
-                    // As tall as a cell with the bar either way, so every row
-                    // is the same height.
-                    minHeight: 27,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'center',
-                  }}
+                <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  <Dot
+                    color={share.online ? token.colorSuccess : 'var(--text-3)'}
+                    label={share.online ? t('clients.statusOnline') : t('clients.statusOffline')}
+                  />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {email}
+                  </span>
+                  {!localEmails.has(email) && (
+                    <Tooltip title={t('nodes.onlyOnNode')}>
+                      <span>
+                        <Pill fg={token.colorWarningText} bg={token.colorWarningBg}>
+                          {t('nodes.onlyOnNodeShort')}
+                        </Pill>
+                      </span>
+                    </Tooltip>
+                  )}
+                </span>
+
+                <InboundChips tags={terms.inbounds} />
+
+                <Tooltip
+                  title={
+                    <>
+                      {t('nodes.list.here', {
+                        up: fmtBytes(share.uplink_total),
+                        down: fmtBytes(share.downlink_total),
+                      })}
+                      {terms.limit != null && (
+                        <>
+                          <br />
+                          {t('nodes.list.limitEverywhere')}
+                        </>
+                      )}
+                    </>
+                  }
                 >
-                  {/* Only a limit has a bar: an empty one would read as 0% of something. */}
-                  {terms.limit != null && (
-                    <div
-                      style={{
-                        height: 4,
-                        borderRadius: 2,
-                        overflow: 'hidden',
-                        background: token.colorFillSecondary,
-                        marginBottom: 4,
-                      }}
-                    >
+                  <span
+                    style={{
+                      minWidth: 0,
+                      // As tall as a cell with the bar either way, so every row
+                      // is the same height.
+                      minHeight: 27,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {/* Only a limit has a bar: an empty one would read as 0% of something. */}
+                    {terms.limit != null && (
                       <div
                         style={{
-                          width: `${pct}%`,
-                          height: '100%',
+                          height: 4,
                           borderRadius: 2,
-                          background: fill,
-                          transition: 'width 0.3s',
+                          overflow: 'hidden',
+                          background: token.colorFillSecondary,
+                          marginBottom: 4,
                         }}
-                      />
-                    </div>
-                  )}
-                  <span style={{ ...muted, whiteSpace: 'nowrap' }}>
-                    {terms.limit != null
-                      ? `${fmtBytes(total)} / ${fmtBytes(terms.limit)}`
-                      : `${fmtBytes(here)} · ${t('nodes.list.noLimit')}`}
-                  </span>
-                </span>
-              </Tooltip>
-
-              <span>
-                {terms.off ? (
-                  offPill(terms.off)
-                ) : expires ? (
-                  <Tooltip title={expires.format('DD.MM.YYYY HH:mm')}>
-                    <span
-                      style={{
-                        color:
-                          left != null && left < EXPIRY_WARN_MS ? token.colorWarningText : undefined,
-                      }}
-                    >
-                      {expires.format(expires.year() === dayjs().year() ? 'DD.MM' : 'DD.MM.YY')}
+                      >
+                        <div
+                          style={{
+                            width: `${pct}%`,
+                            height: '100%',
+                            borderRadius: 2,
+                            background: fill,
+                            transition: 'width 0.3s',
+                          }}
+                        />
+                      </div>
+                    )}
+                    <span style={{ ...muted, whiteSpace: 'nowrap' }}>
+                      {terms.limit != null
+                        ? `${fmtBytes(total)} / ${fmtBytes(terms.limit)}`
+                        : `${fmtBytes(here)} · ${t('nodes.list.noLimit')}`}
                     </span>
-                  </Tooltip>
-                ) : (
-                  <span style={{ color: token.colorTextTertiary }}>—</span>
-                )}
-              </span>
+                  </span>
+                </Tooltip>
 
-              <span style={{ whiteSpace: 'nowrap', color: moving ? TRAFFIC_LIVE : token.colorTextTertiary }}>
-                {moving ? (
-                  <>
-                    {share.uplink_bps > 0 && `↑ ${fmtBytes(share.uplink_bps)}/s`}
-                    {share.uplink_bps > 0 && share.downlink_bps > 0 && '  '}
-                    {share.downlink_bps > 0 && `↓ ${fmtBytes(share.downlink_bps)}/s`}
-                  </>
-                ) : (
-                  '—'
-                )}
-              </span>
-            </div>
-          );
-        })}
+                <span>
+                  {terms.off ? (
+                    offPill(terms.off)
+                  ) : expires ? (
+                    <Tooltip title={expires.format('DD.MM.YYYY HH:mm')}>
+                      <span
+                        style={{
+                          color:
+                            left != null && left < EXPIRY_WARN_MS ? token.colorWarningText : undefined,
+                        }}
+                      >
+                        {expires.format(expires.year() === dayjs().year() ? 'DD.MM' : 'DD.MM.YY')}
+                      </span>
+                    </Tooltip>
+                  ) : (
+                    <span style={{ color: token.colorTextTertiary }}>—</span>
+                  )}
+                </span>
+
+                <span style={{ whiteSpace: 'nowrap', color: moving ? TRAFFIC_LIVE : token.colorTextTertiary }}>
+                  {moving ? (
+                    <>
+                      {share.uplink_bps > 0 && `↑ ${fmtBytes(share.uplink_bps)}/s`}
+                      {share.uplink_bps > 0 && share.downlink_bps > 0 && '  '}
+                      {share.downlink_bps > 0 && `↓ ${fmtBytes(share.downlink_bps)}/s`}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
+      {/* As the Clients tab pages its table; a list that fits the smallest
+          page has nothing to turn. The list is as wide as the node table and
+          scrolls with it, so the pager holds to the right edge of what is in
+          view rather than the table's own, off screen on a phone. */}
+      {sorted.length > CLIENT_PAGE_SIZES[0] && (
+        <Pagination
+          size="small"
+          current={current}
+          pageSize={pageSize}
+          total={sorted.length}
+          showSizeChanger
+          pageSizeOptions={CLIENT_PAGE_SIZES}
+          onChange={(p, size) => {
+            setPage(p);
+            setPageSize(size);
+          }}
+          style={{ width: 'fit-content', margin: '12px 0 0 auto', position: 'sticky', right: 16 }}
+        />
+      )}
     </div>
   );
 }

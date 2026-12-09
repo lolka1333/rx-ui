@@ -70,7 +70,9 @@
 }
 .app-node-reveal-inner {
   min-height: 0;
-  overflow: hidden;
+  /* Clipped, not scrolled: a scroll box here would hold the list's sticky
+     pager to itself instead of to the table's sideways scroll. */
+  overflow: clip;
 }
 @keyframes node-reveal-open {
   from {
