@@ -1604,9 +1604,9 @@ export const en: Dict = {
     stepCounter: 'Step {{n}} of {{total}}',
     stepRoleHint: 'Which side is this server — the public portal or the bridge behind NAT?',
     stepRoleHintPair:
-      'Which side is this server — the public portal or the bridge behind NAT? Or set up both at once, here and on a node.',
+      'Which side is this server — the public portal or the bridge behind NAT? Or set up both at once, here and on a second server.',
     stepSetupPair: 'Set up the pair',
-    stepSetupPairHint: 'Pick the node, the portal side and what enters the tunnel.',
+    stepSetupPairHint: 'Pick the second server, the portal side and what enters the tunnel.',
     stepDonePairHint: 'Restart xray on both ends.',
     stepSetupPortalHint: 'Pick a public VLESS inbound and choose what enters the tunnel.',
     stepPasteInviteHint: 'Paste the invite from the portal — it fills the outbound.',
@@ -1614,22 +1614,24 @@ export const en: Dict = {
     stepDoneBridgeHint: 'Apply the config to bring the bridge online.',
     rolePortal: 'Portal',
     rolePortalDesc:
-      'This server is public and reachable from the internet. It accepts the tunnel and clients connect here.',
+      '{{server}} is public and reachable from the internet. It accepts the tunnel and clients connect to it.',
     roleBridge: 'Bridge',
     roleBridgeDesc:
-      'This server is behind NAT. It dials out to the portal and traffic exits through here.',
+      '{{server}} is behind NAT. It dials out to the portal and traffic exits through it.',
     rolePair: 'This server ↔ node',
+    rolePairFrom: '{{name}} ↔ another server',
     rolePairDesc:
-      'Both ends from here: the portal on one server, the bridge on the other. No invite to copy, no login on the node.',
+      'Both ends from here: the portal on one server, the bridge on the other. No invite to copy, no login on the other panel.',
     node: 'Node',
     nodePlaceholder: 'Select a node',
+    peer: 'Second server',
+    peerPlaceholder: 'Select a server',
     nodeDown: 'unreachable',
     portalOn: 'Where the portal is',
     portalOnHint:
       'The portal is the public end: the bridge dials it and clients connect to it. The bridge goes on the other end, and tunnel traffic exits through it.',
-    portalHere: 'Here, bridge on the node',
-    portalOnNode: 'On the node, bridge here',
     thisServer: 'this server',
+    thisServerTitle: 'This server',
     inbound: 'VLESS inbound',
     inboundHint:
       'The bridge dials in as a client of this inbound. Create one on the Connections page first if the list is empty.',
@@ -1664,6 +1666,7 @@ export const en: Dict = {
     localTagHint:
       "This outbound's name on this server. Can be anything — the two sides' tags are independent.",
     alertBridgeExit: "Users' traffic will exit to the internet through THIS server.",
+    alertBridgeExitOn: "Users' traffic will exit to the internet through the node {{name}}.",
     createBridge: 'Create bridge',
     bridgeCreated:
       'Bridge created. It will dial the portal; tunnel traffic exits via the default direct outbound — no extra rule needed here.',

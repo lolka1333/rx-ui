@@ -11,11 +11,14 @@
 //! create it. Both ends finish with an optional "Apply (restart xray)" — reverse
 //! is core config, so it only comes up on restart.
 //!
-//! PAIR (this panel ↔ a managed node): both ends from here. The portal steps run
-//! on one side, the invite goes straight into the bridge on the other, and the
-//! last step restarts xray on both — no link to carry, no login on the node.
-//! The node's side is its own API, passed through this panel
-//! (`/api/nodes/{id}/api/…`).
+//! PAIR: both ends from here. The portal steps run on one server, the invite
+//! goes straight into the bridge on the other, and the last step restarts xray
+//! on both — no link to carry, no login on the other panel.
+//!
+//! An end is any server this panel reaches: itself, or a node through it
+//! (`/api/nodes/{id}/api/…`). The wizard works on the server the Outbounds page
+//! is switched to (`useApiScope`), so a node's portal or bridge is set up from
+//! here too, and a pair joins it with any other: this panel or another node.
 //!
 //! Mounted only while open (Outbounds renders it conditionally), so every run
 //! starts from fresh state — no reset plumbing.
@@ -27,6 +30,7 @@ import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
+import { LOCAL_SCOPE, scopeFor, useApiScope, type ApiScope } from '@/api/scope';
 import { LoadError } from '@/components/LoadState';
 import { uuid } from '@/lib/id';
 import type {
@@ -46,8 +50,11 @@ import { OUTBOUND_DEFAULTS, formToOutbound, type OutboundFormValues } from './fo
 
 type Role = 'portal' | 'bridge' | 'pair';
 type TunnelMode = 'all' | 'domain' | 'none';
-/** In a pair: which end the portal is on — this panel or the node. */
-type PortalOn = 'here' | 'node';
+/** In a pair: which end the portal is on — the server the page is on, or the
+ *  other one. */
+type PortalOn = 'here' | 'peer';
+/** The pair's other end when it is this panel, picked from a node's page. */
+const THIS_PANEL = ':panel';
 
 /** This panel gives a call it passes to a node up to 30 s (an xray restart
  *  there takes a while); wait a little longer, so its answer always arrives —
@@ -92,40 +99,57 @@ export function ReverseWizard({
   const [parsed, setParsed] = useState<Partial<OutboundFormValues> | null>(null);
   const [localTag, setLocalTag] = useState('');
 
-  // --- pair state (this panel ↔ a node) ---
-  const [nodeId, setNodeId] = useState<string | undefined>();
+  // --- pair state (this server ↔ another) ---
+  const [peerId, setPeerId] = useState<string | undefined>();
   const [portalOn, setPortalOn] = useState<PortalOn>('here');
   const [pairAddr, setPairAddr] = useState('');
   const inviteRef = useRef<string | null>(null);
   const bridgeDoneRef = useRef(false);
 
-  // Where each end's calls go: this panel's API (''), or the node's, passed
-  // through this one.
-  const nodeBase = `/nodes/${nodeId}/api`;
-  const portalBase = role === 'pair' && portalOn === 'node' ? nodeBase : '';
-  const bridgeBase = role === 'pair' && portalOn === 'here' ? nodeBase : '';
-
-  const inboundsQ = useQuery<Inbound[]>({
-    queryKey: ['inbounds'],
-    queryFn: async () => (await apiClient.get<Inbound[]>('/inbounds')).data,
-  });
-  const nodeInboundsQ = useQuery<Inbound[]>({
-    queryKey: ['node-api', nodeId, 'inbounds'],
-    queryFn: async () =>
-      (await apiClient.get<Inbound[]>(`${nodeBase}/inbounds`, callOpts(nodeBase))).data,
-    enabled: portalBase !== '',
-  });
-  // Same key as the Nodes page; a pair is offered only when there is a node.
+  // The server the page is on: this panel, or a node through it. A portal or
+  // a bridge is set up there; a pair joins it with the end picked below.
+  const here = useApiScope();
+  // Same key as the Nodes page.
   const nodesQ = useQuery<NodeView[]>({
     queryKey: ['nodes'],
     queryFn: async () => (await apiClient.get<NodeView[]>('/nodes', { timeout: 20_000 })).data,
   });
   const nodes = nodesQ.data ?? [];
-  const nodeName = nodes.find((n) => n.id === nodeId)?.name ?? '';
+  // A pair's other end: any server but this one — every node, and this panel
+  // too from a node's page. No other end, no pair.
+  const peers = [
+    ...(here.node ? [{ id: THIS_PANEL, name: t('reverse.thisServerTitle'), online: true }] : []),
+    ...nodes
+      .filter((n) => n.id !== here.node?.id)
+      .map((n) => ({ id: n.id, name: n.name, online: n.status.state === 'online' })),
+  ];
+  const peer: ApiScope | null =
+    peerId === undefined
+      ? null
+      : peerId === THIS_PANEL
+        ? LOCAL_SCOPE
+        : scopeFor({ id: peerId, name: nodes.find((n) => n.id === peerId)?.name ?? '' });
+  /** A server as a sentence names it; `titleOf` where the name starts a line. */
+  const nameOf = (s: ApiScope) => s.node?.name ?? t('reverse.thisServer');
+  const titleOf = (s: ApiScope) => s.node?.name ?? t('reverse.thisServerTitle');
+  // Where each end's calls go. Outside a pair both are the page's server; in
+  // one, the portal's side is picked and the bridge takes the other. `null`
+  // until the other end is chosen.
+  const portal = role !== 'pair' || portalOn === 'here' ? here : peer;
+  const bridge = role !== 'pair' || portalOn === 'peer' ? here : peer;
+
   // The portal's inbound is picked on the portal's side.
-  const portalInboundsQ = portalBase ? nodeInboundsQ : inboundsQ;
-  const state = useLoadState([portalInboundsQ]);
-  const vlessInbounds = (portalInboundsQ.data ?? []).filter((i) => i.protocol.kind === 'vless');
+  const portalBase = portal?.base ?? '';
+  const inboundsQ = useQuery<Inbound[]>({
+    queryKey: (portal ?? here).key('inbounds'),
+    queryFn: async () =>
+      (await apiClient.get<Inbound[]>(`${portalBase}/inbounds`, callOpts(portalBase))).data,
+    enabled: portal !== null,
+  });
+  const state = useLoadState(portal ? [inboundsQ] : []);
+  const vlessInbounds = portal
+    ? (inboundsQ.data ?? []).filter((i) => i.protocol.kind === 'vless')
+    : [];
 
   // Progress markers belong to one target: a different role, node or side
   // starts clean.
@@ -255,15 +279,26 @@ export function ReverseWizard({
     await apiClient.put(`${base}/outbounds`, [...cur, ob], callOpts(base));
   };
 
+  /** Fresh lists from a server just written to. A node's all sit under its
+   *  own prefix; this panel's are the pages' own keys. */
+  const refresh = (s: ApiScope) => {
+    if (s.node) {
+      qc.invalidateQueries({ queryKey: s.key() });
+      return;
+    }
+    // Prefix invalidation so the Clients page's filtered table cache
+    // (['clients-global', inboundId]) refreshes too, not just the unfiltered one.
+    qc.invalidateQueries({ queryKey: ['clients-global'] });
+    qc.invalidateQueries({ queryKey: ['panel-settings'] });
+    qc.invalidateQueries({ queryKey: ['outbounds'] });
+  };
+
   const createPortal = useMutation({
-    mutationFn: () => setUpPortal(''),
+    mutationFn: () => setUpPortal(here.base),
     onSuccess: (link) => {
       setInvite(link);
       setStep(2);
-      // Prefix invalidation so the Clients page's filtered table cache
-      // (['clients-global', inboundId]) refreshes too, not just the unfiltered one.
-      qc.invalidateQueries({ queryKey: ['clients-global'] });
-      qc.invalidateQueries({ queryKey: ['panel-settings'] });
+      refresh(here);
     },
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.createPortalFailed')),
   });
@@ -271,24 +306,25 @@ export function ReverseWizard({
   const createBridge = useMutation({
     mutationFn: async () => {
       if (!parsed) throw new Error('no imported link');
-      await addBridge('', parsed, localTag.trim());
+      await addBridge(here.base, parsed, localTag.trim());
     },
     onSuccess: () => {
       setStep(2);
-      qc.invalidateQueries({ queryKey: ['outbounds'] });
+      refresh(here);
     },
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.createBridgeFailed')),
   });
 
   const createPair = useMutation({
     mutationFn: async () => {
+      if (!portal || !bridge) throw new Error('no second server');
       // The portal first: the bridge is made from its invite. The invite is
       // kept, so a retry after a failed bridge does not redo the portal.
-      const link = inviteRef.current ?? (await setUpPortal(portalBase));
+      const link = inviteRef.current ?? (await setUpPortal(portal.base));
       inviteRef.current = link;
       const imported = parseOutboundLink(link);
       if (!bridgeDoneRef.current) {
-        await addBridge(bridgeBase, imported, reverseTag.trim());
+        await addBridge(bridge.base, imported, reverseTag.trim());
         bridgeDoneRef.current = true;
       }
       return `${imported.address}:${imported.port}`;
@@ -296,36 +332,33 @@ export function ReverseWizard({
     onSuccess: (addr) => {
       setPairAddr(addr);
       setStep(2);
-      qc.invalidateQueries({ queryKey: ['clients-global'] });
-      qc.invalidateQueries({ queryKey: ['panel-settings'] });
-      qc.invalidateQueries({ queryKey: ['outbounds'] });
-      qc.invalidateQueries({ queryKey: ['node-api', nodeId] });
+      refresh(here);
+      if (peer) refresh(peer);
     },
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.createPairFailed')),
   });
 
   const restart = useMutation({
-    mutationFn: async () => apiClient.post('/xray/restart'),
+    mutationFn: async () => apiClient.post(`${here.base}/xray/restart`, undefined, callOpts(here.base)),
     onSuccess: () => message.success(t('reverse.restarted')),
     onError: (e: unknown) => message.error(apiErrorMessage(e) ?? t('reverse.restartFailed')),
   });
 
   // A pair: both ends at once, and one failing does not hold up the other.
+  const pairEnds = peer ? [here, peer] : [here];
   const restartBoth = useMutation({
     mutationFn: () =>
-      Promise.allSettled([
-        apiClient.post('/xray/restart'),
-        apiClient.post(`${nodeBase}/xray/restart`, undefined, callOpts(nodeBase)),
-      ]),
+      Promise.allSettled(
+        pairEnds.map((s) => apiClient.post(`${s.base}/xray/restart`, undefined, callOpts(s.base))),
+      ),
     onSuccess: (results) => {
-      const servers = [t('reverse.thisServer'), nodeName];
       let failed = false;
       results.forEach((r, i) => {
         if (r.status === 'rejected') {
           failed = true;
           message.error(
             t('reverse.restartFailedOn', {
-              server: servers[i],
+              server: titleOf(pairEnds[i]),
               error: apiErrorMessage(r.reason) ?? t('reverse.restartFailed'),
             }),
           );
@@ -357,7 +390,7 @@ export function ReverseWizard({
   const steps = [
     {
       title: t('reverse.stepRole'),
-      hint: nodes.length > 0 ? t('reverse.stepRoleHintPair') : t('reverse.stepRoleHint'),
+      hint: peers.length > 0 ? t('reverse.stepRoleHintPair') : t('reverse.stepRoleHint'),
     },
     role === 'bridge'
       ? { title: t('reverse.stepPasteInvite'), hint: t('reverse.stepPasteInviteHint') }
@@ -416,9 +449,14 @@ export function ReverseWizard({
         width: '100%',
       }}
     >
-      {roleCard('portal', t('reverse.rolePortal'), t('reverse.rolePortalDesc'))}
-      {roleCard('bridge', t('reverse.roleBridge'), t('reverse.roleBridgeDesc'))}
-      {nodes.length > 0 && roleCard('pair', t('reverse.rolePair'), t('reverse.rolePairDesc'))}
+      {roleCard('portal', t('reverse.rolePortal'), t('reverse.rolePortalDesc', { server: titleOf(here) }))}
+      {roleCard('bridge', t('reverse.roleBridge'), t('reverse.roleBridgeDesc', { server: titleOf(here) }))}
+      {peers.length > 0 &&
+        roleCard(
+          'pair',
+          here.node ? t('reverse.rolePairFrom', { name: here.node.name }) : t('reverse.rolePair'),
+          t('reverse.rolePairDesc'),
+        )}
     </div>
   );
 
@@ -472,19 +510,21 @@ export function ReverseWizard({
 
   const pairSetup = (
     <Form layout="vertical">
-      <Form.Item label={t('reverse.node')} required>
+      {/* From this panel the other end is always a node; from a node's page
+          it can be this panel too. */}
+      <Form.Item label={here.node ? t('reverse.peer') : t('reverse.node')} required>
         <Select
-          value={nodeId}
+          value={peerId}
           onChange={(v: string) => {
             resetProgress();
-            setNodeId(v);
+            setPeerId(v);
           }}
-          placeholder={t('reverse.nodePlaceholder')}
-          options={nodes.map((n) => ({
-            value: n.id,
-            label: n.status.state === 'online' ? n.name : `${n.name} (${t('reverse.nodeDown')})`,
+          placeholder={here.node ? t('reverse.peerPlaceholder') : t('reverse.nodePlaceholder')}
+          options={peers.map((p) => ({
+            value: p.id,
+            label: p.online ? p.name : `${p.name} (${t('reverse.nodeDown')})`,
             // Both ends are written now: one that does not answer cannot be.
-            disabled: n.status.state !== 'online',
+            disabled: !p.online,
           }))}
         />
       </Form.Item>
@@ -496,8 +536,11 @@ export function ReverseWizard({
             setPortalOn(e.target.value as PortalOn);
           }}
         >
-          <Radio value="here">{t('reverse.portalHere')}</Radio>
-          <Radio value="node">{t('reverse.portalOnNode')}</Radio>
+          {/* The servers by name; the bridge takes the other one. */}
+          <Radio value="here">{titleOf(here)}</Radio>
+          <Radio value="peer">
+            {peer ? titleOf(peer) : here.node ? t('reverse.peer') : t('reverse.node')}
+          </Radio>
         </Radio.Group>
       </Form.Item>
       {portalFields}
@@ -565,7 +608,15 @@ export function ReverseWizard({
               <Input value={localTag} onChange={(e) => setLocalTag(e.target.value)} placeholder="tunnel-home" />
             </Form.Item>
           </Form>
-          <Alert type="warning" showIcon title={t('reverse.alertBridgeExit')} />
+          <Alert
+            type="warning"
+            showIcon
+            title={
+              here.node
+                ? t('reverse.alertBridgeExitOn', { name: here.node.name })
+                : t('reverse.alertBridgeExit')
+            }
+          />
         </>
       )}
     </Space>
@@ -587,8 +638,8 @@ export function ReverseWizard({
         type="success"
         showIcon
         title={t('reverse.pairCreated', {
-          portal: portalOn === 'here' ? t('reverse.thisServer') : nodeName,
-          bridge: portalOn === 'here' ? nodeName : t('reverse.thisServer'),
+          portal: portal ? nameOf(portal) : '',
+          bridge: bridge ? nameOf(bridge) : '',
           addr: pairAddr,
         })}
       />
@@ -612,7 +663,7 @@ export function ReverseWizard({
     // matcher and xray rejects it.
     (tunnelMode !== 'domain' || domains.some((d) => d.trim()));
   const canCreateBridge = !!parsed && localTag.trim() !== '';
-  const canCreatePair = !!nodeId && canCreatePortal;
+  const canCreatePair = peer !== null && canCreatePortal;
 
   let footer: React.ReactNode;
   if (step === 0) {
@@ -646,7 +697,7 @@ export function ReverseWizard({
       open={open}
       afterClose={afterClose}
       onCancel={onClose}
-      title={t('reverse.title')}
+      title={here.node ? `${t('reverse.title')} · ${here.node.name}` : t('reverse.title')}
       width={isMobile ? '100%' : 720}
       style={isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined}
       styles={{

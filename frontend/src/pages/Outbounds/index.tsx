@@ -300,19 +300,17 @@ function OutboundsOfServer() {
       <ScopeToolbar>
         {ready && (
           <Space>
-            {/* The pair is made from this panel's side, a node among its
-                choices; on a node's outbounds there is nothing to pair. */}
-            {!scope.node && (
-              <Button
-                icon={<SwapOutlined />}
-                onClick={() => {
-                  setWizardMounted(true);
-                  setWizardOpen(true);
-                }}
-              >
-                {t('reverse.button')}
-              </Button>
-            )}
+            {/* On a node's outbounds too: the wizard sets up the portal or
+                the bridge there, or pairs it with any other server. */}
+            <Button
+              icon={<SwapOutlined />}
+              onClick={() => {
+                setWizardMounted(true);
+                setWizardOpen(true);
+              }}
+            >
+              {t('reverse.button')}
+            </Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
               {t('outbounds.addOutbound')}
             </Button>
