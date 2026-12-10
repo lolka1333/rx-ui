@@ -27,4 +27,14 @@
   display: flex;
   gap: 12px;
 }
+/* A row of three (`SideBySide wrap`): each field at least as wide as a label
+   and a value fit in, and the one that no longer fits takes a line of its own,
+   full width. Its fields carry no `flex` of their own for this to apply. */
+.app-field-row.is-wrap {
+  flex-wrap: wrap;
+}
+.app-field-row.is-wrap > .ant-form-item {
+  flex: 1 1 140px;
+  min-width: 0;
+}
 

@@ -239,12 +239,12 @@ export const OutboundForm = memo(function OutboundForm({
           <Select mode="tags" open={false} tokenSeparators={[',', ' ']} placeholder="10.2.0.2/32" />
         </Form.Item>
 
-        <SideBySide>
+        <SideBySide wrap>
           <Form.Item
             name="wg_mtu"
             label={t('outbounds.wgMtu')}
             tooltip={t('outbounds.wgMtuHint')}
-            style={{ flex: 1, marginBottom: 12 }}
+            style={{ marginBottom: 12 }}
           >
             <InputNumber min={0} max={1500} placeholder="1420" style={{ width: '100%' }} />
           </Form.Item>
@@ -252,7 +252,7 @@ export const OutboundForm = memo(function OutboundForm({
             name="wg_keep_alive"
             label={t('outbounds.wgKeepAlive')}
             tooltip={t('outbounds.wgKeepAliveHint')}
-            style={{ flex: 1, marginBottom: 12 }}
+            style={{ marginBottom: 12 }}
           >
             <InputNumber min={0} max={65535} placeholder="0" style={{ width: '100%' }} />
           </Form.Item>
@@ -260,7 +260,7 @@ export const OutboundForm = memo(function OutboundForm({
             name="wg_reserved"
             label={t('outbounds.wgReserved')}
             tooltip={t('outbounds.wgReservedHint')}
-            style={{ flex: 1, marginBottom: 12 }}
+            style={{ marginBottom: 12 }}
           >
             <Input placeholder="—" spellCheck={false} />
           </Form.Item>

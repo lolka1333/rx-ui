@@ -448,13 +448,13 @@ function NumberWithUnit({ value, onChange, unit, min, placeholder }: NumberWithU
 // Layout helpers — paired side-by-side rows and range (min/max) pair.
 // =============================================================================
 
-/** Two children side-by-side with shared gap. Use for paired Form.Items where
- *  each carries its own label. */
 /** Two fields on one line, each with its own label. The layout lives in CSS
  *  (`.app-field-row`) so the row is one named thing rather than a flex literal
- *  repeated at every call site — the outbound form alone had fourteen. */
-export function SideBySide({ children }: { children: ReactNode }) {
-  return <div className="app-field-row">{children}</div>;
+ *  repeated at every call site — the outbound form alone had fourteen.
+ *  `wrap` is for a row of three: on a phone a third of the line is too narrow
+ *  for a label and its value, so there the row breaks in two instead. */
+export function SideBySide({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
+  return <div className={wrap ? 'app-field-row is-wrap' : 'app-field-row'}>{children}</div>;
 }
 
 interface RangePairProps {
