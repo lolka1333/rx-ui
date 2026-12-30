@@ -65,7 +65,7 @@ impl Transport for WsTransport {
         }
         params
     }
-    fn build_settings(&self) -> anyhow::Result<TypedMessage> {
+    fn build_settings(&self) -> anyhow::Result<Option<TypedMessage>> {
         // BTreeMap → HashMap conversion: prost wants HashMap<String,String>;
         // we keep BTreeMap in panel state so the persisted JSON is byte-
         // stable across saves (HashMap iteration order is randomized).
@@ -93,9 +93,9 @@ impl Transport for WsTransport {
             ed: 0,
             heartbeat_period,
         };
-        Ok(TypedMessage {
+        Ok(Some(TypedMessage {
             r#type: TYPE_WS_CONFIG.to_owned(),
             value: cfg.encode_to_vec(),
-        })
+        }))
     }
 }

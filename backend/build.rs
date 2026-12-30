@@ -60,7 +60,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Transports we support today.
         "proto/transport/internet/reality/config.proto",
         "proto/transport/internet/splithttp/config.proto",
-        "proto/transport/internet/tcp/config.proto",
         "proto/transport/internet/tls/config.proto",
         "proto/transport/internet/websocket/config.proto",
         // Hysteria 2 QUIC transport — tightly coupled with the hysteria

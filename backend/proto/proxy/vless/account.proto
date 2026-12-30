@@ -13,6 +13,14 @@ message Reverse {
   xray.app.proxyman.SniffingConfig sniffing = 2;
 }
 
+message Multiplex {
+  int32 maxInnerConns = 1;
+  int32 xudpMaxInnerConns = 2;
+  string xudpProxyUDP443 = 3;
+  int32 maxReuseTimes = 4;
+  int32 xudpMaxReuseTimes = 5;
+}
+
 message Account {
   // ID of the account, in the form of a UUID, e.g., "66ad4540-b58c-4ad2-9926-ea63445a9b57".
   string id = 1;

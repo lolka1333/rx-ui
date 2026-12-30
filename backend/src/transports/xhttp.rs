@@ -294,7 +294,7 @@ impl Transport for XhttpTransport {
         }
         params
     }
-    fn build_settings(&self) -> anyhow::Result<TypedMessage> {
+    fn build_settings(&self) -> anyhow::Result<Option<TypedMessage>> {
         let xmux = self.build_xmux()?;
         let headers: std::collections::HashMap<String, String> = self
             .headers
@@ -339,10 +339,10 @@ impl Transport for XhttpTransport {
             h2_params: self.build_h2_params()?,
             ..XraySplitHttpConfig::default()
         };
-        Ok(TypedMessage {
+        Ok(Some(TypedMessage {
             r#type: TYPE_SPLITHTTP_CONFIG.to_owned(),
             value: cfg.encode_to_vec(),
-        })
+        }))
     }
     fn quic_params_proto(&self) -> Option<XrayQuicParams> {
         self.quic_params.as_ref().map(QuicParams::to_proto)
@@ -627,7 +627,8 @@ mod tests {
     fn the_bytes_reach_the_proto_field() {
         let msg = with_h2(r#"{"SendPingTimeout":"30s"}"#)
             .build_settings()
-            .expect("builds");
+            .expect("builds")
+            .expect("settings");
         let cfg = XraySplitHttpConfig::decode(msg.value.as_slice()).expect("decodes");
         assert_eq!(
             cfg.h2_params,
@@ -639,7 +640,10 @@ mod tests {
     /// to one from before it existed, or every stored inbound changes shape.
     #[test]
     fn an_untouched_inbound_leaves_the_field_empty() {
-        let msg = XhttpTransport::default().build_settings().expect("builds");
+        let msg = XhttpTransport::default()
+            .build_settings()
+            .expect("builds")
+            .expect("settings");
         let cfg = XraySplitHttpConfig::decode(msg.value.as_slice()).expect("decodes");
         assert_eq!(cfg.h2_params, b"");
     }

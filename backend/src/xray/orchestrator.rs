@@ -9,7 +9,9 @@
 //! anywhere in the protocol/transport/security trees doesn't require
 //! changes here.
 
-use crate::models::{Client, CustomOutbound, Inbound, OutboundProtocolConfig, Sniffing};
+use crate::models::{
+    Client, CustomOutbound, Inbound, OutboundMux, OutboundProtocolConfig, Sniffing,
+};
 use crate::protocols::vless::vless_client_encryption_fields;
 use crate::transports::TransportConfig;
 use crate::transports::udphop::UdpHop;
@@ -27,7 +29,9 @@ use crate::xray::proto::xray::core::{InboundHandlerConfig, OutboundHandlerConfig
 use crate::xray::proto::xray::proxy::hysteria::ClientConfig as HysteriaClientConfig;
 use crate::xray::proto::xray::proxy::masque::ClientConfig as MasqueClientConfig;
 use crate::xray::proto::xray::proxy::vless::outbound::Config as VlessOutboundConfig;
-use crate::xray::proto::xray::proxy::vless::{Account as VlessAccount, Reverse as VlessReverse};
+use crate::xray::proto::xray::proxy::vless::{
+    Account as VlessAccount, Multiplex as VlessMultiplex, Reverse as VlessReverse,
+};
 use crate::xray::proto::xray::proxy::wireguard::{
     DeviceConfig as WireguardDeviceConfig, PeerConfig as WireguardPeerConfig,
 };
@@ -143,7 +147,10 @@ pub fn inbound_to_handler_config(
 /// a VLESS relay, a Hysteria endpoint and a `WireGuard` or MASQUE tunnel. Split out of
 /// `outbound_to_handler_config` so that function stays about the sender and
 /// the stream, which is the part every protocol shares.
-fn outbound_proxy_settings(protocol: &OutboundProtocolConfig) -> anyhow::Result<TypedMessage> {
+fn outbound_proxy_settings(
+    protocol: &OutboundProtocolConfig,
+    mux: &OutboundMux,
+) -> anyhow::Result<TypedMessage> {
     Ok(match protocol {
         OutboundProtocolConfig::Vless(v) => {
             // Mirror the upstream server's application-layer cipher. For native
@@ -187,6 +194,7 @@ fn outbound_proxy_settings(protocol: &OutboundProtocolConfig) -> anyhow::Result<
             };
             let cfg = VlessOutboundConfig {
                 vnext: Some(endpoint),
+                multiplex: vless_multiplex(mux),
             };
             TypedMessage {
                 r#type: TYPE_VLESS_OUTBOUND.to_owned(),
@@ -258,6 +266,32 @@ fn outbound_proxy_settings(protocol: &OutboundProtocolConfig) -> anyhow::Result<
             }
         }
         OutboundProtocolConfig::Masque(m) => masque_proxy_settings(m)?,
+    })
+}
+
+/// Mux as xray v26.12.22 and later read it: a setting of the VLESS outbound.
+/// Older cores take it from `SenderConfig.multiplex_settings` instead, so
+/// `outbound_to_handler_config` sends both and each core skips the field it
+/// does not know.
+///
+/// The defaults are spelled out because the core only fills them in for a JSON
+/// config. Over gRPC an empty `xudpProxyUDP443` means "reject" (the old field
+/// let UDP/443 through) and a zero `maxReuseTimes` means one connection is
+/// reused without limit.
+fn vless_multiplex(mux: &OutboundMux) -> Option<VlessMultiplex> {
+    const DEFAULT_CONCURRENCY: i32 = 8;
+    const MAX_REUSE_TIMES: i32 = 1024;
+    (mux.enabled && mux.concurrency >= 0).then(|| VlessMultiplex {
+        max_inner_conns: if mux.concurrency == 0 {
+            DEFAULT_CONCURRENCY
+        } else {
+            mux.concurrency
+        },
+        // Zero shares the pool above, as before.
+        xudp_max_inner_conns: 0,
+        xudp_proxy_udp443: "allow".to_owned(),
+        max_reuse_times: MAX_REUSE_TIMES,
+        xudp_max_reuse_times: MAX_REUSE_TIMES,
     })
 }
 
@@ -337,13 +371,15 @@ pub fn outbound_to_handler_config(ob: &CustomOutbound) -> anyhow::Result<Outboun
         }
     };
 
-    let proxy = outbound_proxy_settings(&ob.protocol)?;
+    let proxy = outbound_proxy_settings(&ob.protocol, &ob.mux)?;
 
     // Mux is a stream the far end has to speak. A WireGuard peer speaks
     // WireGuard, and WARP's MASQUE edge speaks CONNECT-IP: wrapping either in
     // mux produces a tunnel that dials and then carries nothing. The form does
     // not offer the switch for them, and a value left over from another
     // protocol is dropped here rather than trusted.
+    //
+    // Read by cores before v26.12.22; later ones use `vless_multiplex`.
     let multiplex_settings = (ob.mux.enabled
         && !matches!(
             ob.protocol,
@@ -1170,6 +1206,71 @@ mod tests {
             sender.multiplex_settings.is_none(),
             "mux reached a WireGuard outbound"
         );
+    }
+
+    fn vless_tcp_outbound(mux: OutboundMux) -> CustomOutbound {
+        CustomOutbound {
+            protocol: OutboundProtocolConfig::Vless(crate::models::VlessOutbound {
+                address: "example.com".into(),
+                port: 443,
+                id: "66ad4540-b58c-4ad2-9926-ea63445a9b57".into(),
+                flow: String::new(),
+                reverse_tag: String::new(),
+                encryption_mode: crate::protocols::vless::VlessEncryptionMode::None,
+                encryption_xor_mode: None,
+                encryption_client_key: None,
+                encryption_padding: None,
+            }),
+            transport: TransportConfig::Tcp(crate::transports::tcp::TcpTransport {}),
+            mux,
+            ..hysteria_outbound()
+        }
+    }
+
+    /// xray v26.12.22 renamed the TCP settings message, and a core handed a
+    /// type it does not know refuses the whole inbound or outbound. The panel
+    /// has nothing to set there, so it must name neither.
+    #[test]
+    fn tcp_sends_no_transport_settings() {
+        let ob = vless_tcp_outbound(OutboundMux::default());
+        let cfg = outbound_to_handler_config(&ob).unwrap();
+        let sender: SenderConfig =
+            prost::Message::decode(cfg.sender_settings.unwrap().value.as_slice()).unwrap();
+        let stream = sender.stream_settings.expect("stream settings");
+        assert_eq!(stream.protocol_name, "tcp");
+        assert_eq!(stream.transport_settings, vec![]);
+    }
+
+    /// Both places mux has lived in, as each generation of cores reads it.
+    #[test]
+    fn mux_is_sent_where_old_and_new_cores_look() {
+        let build = |enabled, concurrency| {
+            let ob = vless_tcp_outbound(OutboundMux {
+                enabled,
+                concurrency,
+            });
+            let cfg = outbound_to_handler_config(&ob).unwrap();
+            let sender: SenderConfig =
+                prost::Message::decode(cfg.sender_settings.unwrap().value.as_slice()).unwrap();
+            let vless: VlessOutboundConfig =
+                prost::Message::decode(cfg.proxy_settings.unwrap().value.as_slice()).unwrap();
+            (sender.multiplex_settings, vless.multiplex)
+        };
+
+        let (old, new) = build(true, 16);
+        assert_eq!(old.expect("old field").concurrency, 16);
+        let new = new.expect("new field");
+        assert_eq!(new.max_inner_conns, 16);
+        assert_eq!(new.max_reuse_times, 1024, "zero means unlimited over gRPC");
+        assert_eq!(new.xudp_proxy_udp443, "allow", "empty means reject");
+
+        assert_eq!(
+            build(true, 0).1.expect("0 is the default").max_inner_conns,
+            8
+        );
+        assert!(build(true, -1).1.is_none(), "negative turns mux off");
+        let (old, new) = build(false, 16);
+        assert!(old.is_none() && new.is_none());
     }
 
     /// The spellings are xray's own (`infra/conf/wireguard.go`), so a value

@@ -65,9 +65,10 @@ pub trait Transport: Send + Sync {
     /// `splithttp` inside xray for historical reasons.
     fn xray_protocol_name(&self) -> &'static str;
 
-    /// Build the transport-specific proto message ready to be wrapped
-    /// in `TypedMessage` and placed in `StreamConfig.transport_settings[0]`.
-    fn build_settings(&self) -> anyhow::Result<TypedMessage>;
+    /// Build the transport-specific proto message ready to be placed in
+    /// `StreamConfig.transport_settings[0]`. `None` leaves the list empty, and
+    /// the core uses its own defaults for `xray_protocol_name`.
+    fn build_settings(&self) -> anyhow::Result<Option<TypedMessage>>;
 
     /// Stream-level QUIC tuning. Only QUIC-based transports return
     /// `Some` — others rely on the default `None`. The orchestrator
@@ -124,9 +125,12 @@ impl TransportConfig {
     /// Build the full `TransportConfig` list ready for `StreamConfig.transport_settings`.
     pub fn build_xray_transport_settings(&self) -> anyhow::Result<Vec<XrayTransportConfig>> {
         let t = self.as_transport();
-        Ok(vec![XrayTransportConfig {
-            protocol_name: t.xray_protocol_name().to_owned(),
-            settings: Some(t.build_settings()?),
-        }])
+        Ok(t.build_settings()?
+            .map(|settings| XrayTransportConfig {
+                protocol_name: t.xray_protocol_name().to_owned(),
+                settings: Some(settings),
+            })
+            .into_iter()
+            .collect())
     }
 }

@@ -165,17 +165,17 @@ impl Transport for HysteriaTransport {
     fn xray_protocol_name(&self) -> &'static str {
         "hysteria"
     }
-    fn build_settings(&self) -> anyhow::Result<TypedMessage> {
+    fn build_settings(&self) -> anyhow::Result<Option<TypedMessage>> {
         let mut cfg = XrayHysteriaConfig {
             auth: self.auth.clone().unwrap_or_default(),
             udp_idle_timeout: self.udp_idle_timeout.unwrap_or(0),
             ..XrayHysteriaConfig::default()
         };
         self.masquerade.apply(&mut cfg);
-        Ok(TypedMessage {
+        Ok(Some(TypedMessage {
             r#type: TYPE_HYSTERIA_CONFIG.to_owned(),
             value: cfg.encode_to_vec(),
-        })
+        }))
     }
     fn quic_params_proto(&self) -> Option<XrayQuicParams> {
         self.quic_params.as_ref().map(QuicParams::to_proto)
@@ -243,7 +243,7 @@ mod tests {
             },
             ..HysteriaTransport::default()
         };
-        let msg = tr.build_settings().unwrap();
+        let msg = tr.build_settings().unwrap().expect("settings");
         let cfg = XrayHysteriaConfig::decode(msg.value.as_slice()).unwrap();
         assert_eq!(cfg.masq_type, "proxy");
         assert!(cfg.masq_url_rewrite_host && cfg.masq_url_x_forwarded);

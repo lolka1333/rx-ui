@@ -128,9 +128,6 @@ pub mod xray {
             pub mod splithttp {
                 tonic::include_proto!("xray.transport.internet.splithttp");
             }
-            pub mod tcp {
-                tonic::include_proto!("xray.transport.internet.tcp");
-            }
             pub mod tls {
                 tonic::include_proto!("xray.transport.internet.tls");
             }
