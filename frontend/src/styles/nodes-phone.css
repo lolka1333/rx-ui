@@ -1,0 +1,439 @@
+/* ====================================================================
+   Nodes page on a phone: cards, and a node's sheet over them
+   (pages/Nodes/NodeCards.tsx, NodeSheet.tsx). The look is iOS 27's —
+   large radii, drawn borders and no shadows, lists in inset groups — in the
+   panel's own colours.
+   ==================================================================== */
+
+/* The page's bar. Out over the page's padding, so the cards pass under it from
+   edge to edge; the sidebar's toggle sits in it on the left (see App.tsx). */
+.app-nodes-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 66px;
+  margin: -16px -12px 0;
+  padding: 4px 12px 0;
+  background: var(--bg);
+  border-bottom: 1px solid transparent;
+}
+.app-nodes-bar h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+.app-nodes-bar .ant-btn {
+  position: absolute;
+  right: 12px;
+  width: 38px;
+  height: 38px;
+}
+/* Its edge shows once something is under it. */
+@supports (animation-timeline: scroll()) {
+  .app-nodes-bar {
+    animation: nodes-bar-edge linear both;
+    animation-timeline: scroll();
+    animation-range: 0 16px;
+  }
+}
+@keyframes nodes-bar-edge {
+  to {
+    border-bottom-color: var(--border-strong);
+  }
+}
+
+.app-node-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+.app-node-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--surface);
+  transition: background 0.15s ease;
+}
+.app-node-card:has(.app-node-card-open:active) {
+  background: var(--surface-2);
+}
+.app-node-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.app-node-card-open {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+/* The whole card takes the tap; what has a tap of its own lies above. */
+.app-node-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 24px;
+}
+.app-node-card-open:focus-visible {
+  outline: none;
+}
+.app-node-card-open:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.app-node-card-name,
+.app-node-card-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-node-card-name {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 21px;
+}
+.app-node-card-sub {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.app-node-card-sub.is-address {
+  font-family: var(--font-mono);
+}
+.app-node-card-ping {
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.app-node-card-more.ant-btn {
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  margin: -4px -8px -4px -4px;
+  border-radius: 50%;
+  font-size: 18px;
+  color: var(--text-2);
+}
+.app-node-card-foot,
+.app-node-card-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.app-node-card-note {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.app-node-card-note .app-node-update {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  padding: 3px 11px;
+  border-radius: 20px;
+  font-size: 12px;
+  line-height: 20px;
+}
+/* A finger's worth of room around the small pill. */
+.app-node-card-note .app-node-update::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
+.app-node-traffic {
+  display: inline-flex;
+  gap: 10px;
+  white-space: nowrap;
+}
+.app-node-load {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.app-node-load-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-2);
+}
+
+/* The gauge: flat, rounded, on a track of the theme's own tint. */
+.app-node-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+.app-node-bar > span {
+  display: block;
+  height: 100%;
+  /* A percent or two still shows as a dot, not as a sliver. */
+  min-width: 5px;
+  border-radius: 3px;
+  background: #818cf8;
+  transition: width 0.3s;
+}
+.app-node-bar > .is-warn {
+  background: #f59e0b;
+}
+.app-node-bar > .is-full {
+  background: #ef4444;
+}
+[data-theme='light'] .app-node-bar {
+  background: #dbe3ee;
+}
+
+/* The sheet. A group in it is a shade off the sheet: lighter on the dark
+   themes, white on a grey sheet on the light one. */
+.app-node-sheet {
+  --node-sheet: var(--surface-2);
+  --node-group: rgba(148, 163, 184, 0.09);
+  --node-line: rgba(148, 163, 184, 0.16);
+}
+[data-theme='light'] .app-node-sheet {
+  --node-sheet: #f1f5f9;
+  --node-group: #ffffff;
+  --node-line: var(--border);
+}
+.app-node-sheet.ant-drawer .ant-drawer-section {
+  height: auto;
+  max-height: 88dvh;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-bottom: 0;
+  border-radius: 30px 30px 0 0;
+  background: var(--node-sheet);
+}
+.app-node-sheet.ant-drawer .ant-drawer-header {
+  flex: none;
+  padding: 0;
+  border: 0;
+}
+.app-node-sheet.ant-drawer .ant-drawer-body {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 16px calc(20px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.app-node-sheet .ant-drawer-body > * {
+  flex: none;
+}
+/* Or a long name takes the close button off the screen. */
+.app-node-sheet .ant-drawer-header-title,
+.app-node-sheet .ant-drawer-title {
+  min-width: 0;
+}
+.app-node-sheet-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 16px 12px;
+  touch-action: none;
+  user-select: none;
+}
+.app-node-sheet-grip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 36px;
+  height: 5px;
+  margin-left: -18px;
+  border-radius: 3px;
+  background: var(--text-3);
+}
+.app-node-sheet-title {
+  flex: 1;
+  min-width: 0;
+}
+.app-node-sheet-title > :first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+}
+.app-node-round {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--node-group);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+}
+.app-node-sheet-detail {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+/* Worth copying; the rest of a drawer does not select (chrome.css). */
+.app-node-sheet .app-node-sheet-detail,
+.app-node-sheet .app-node-person-name {
+  -webkit-user-select: text;
+  user-select: text;
+}
+.app-node-sheet-pages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+.app-node-sheet-pages button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  /* Down a little on the narrowest phones, where the Russian names touch. */
+  font-size: clamp(10px, 2.9vw, 11.5px);
+  line-height: 15px;
+  color: var(--text);
+  cursor: pointer;
+}
+.app-node-sheet-pages button > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 50px;
+  height: 50px;
+  margin: 0 auto 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--node-group);
+  font-size: 20px;
+}
+
+.app-node-group {
+  overflow: hidden;
+  border: 1px solid var(--node-line);
+  border-radius: 24px;
+  background: var(--node-group);
+}
+.app-node-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  color: var(--text);
+}
+.app-node-row + .app-node-row,
+.app-node-person + .app-node-person {
+  border-top: 1px solid var(--node-line);
+}
+button.app-node-row {
+  cursor: pointer;
+}
+button.app-node-row:active,
+.app-node-round:active,
+.app-node-sheet-pages button:active > span {
+  background: rgba(148, 163, 184, 0.22);
+}
+.app-node-row:disabled,
+.app-node-sheet-pages button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.app-node-row-label {
+  flex: 1;
+}
+.app-node-row-label.is-danger {
+  color: #f87171;
+}
+[data-theme='light'] .app-node-row-label.is-danger {
+  color: #dc2626;
+}
+.app-node-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.app-node-row-value .app-node-update {
+  margin: 0;
+}
+.app-node-row-more {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.app-node-row-note {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-2);
+}
+/* Keyboard focus, where a group clips what is drawn outside it. */
+.app-node-sheet button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* A client in the sheet. */
+.app-node-person {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 16px;
+}
+.app-node-person-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-node-person-line.is-muted {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.app-node-person-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+}
+.app-node-person-now {
+  margin-left: auto;
+  font-size: 12px;
+  white-space: nowrap;
+}

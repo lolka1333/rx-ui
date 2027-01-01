@@ -65,7 +65,7 @@
   animation: node-reveal-open 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .app-node-reveal.is-folding {
-  /* FOLD_MS in pages/Nodes.tsx waits this long before the row goes. */
+  /* FOLD_MS in pages/Nodes/index.tsx waits this long before the row goes. */
   animation: node-reveal-fold 0.18s ease-in forwards;
 }
 .app-node-reveal-inner {

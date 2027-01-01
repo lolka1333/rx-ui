@@ -4,9 +4,10 @@
    Antd's default `ease`, which front-loads motion and feels like a
    snap on slow devices. 0.28s reads as a real slide.
    ==================================================================== */
+/* The menu's height; a sheet that comes up from the bottom has its own. */
 .ant-drawer,
-.ant-drawer-content-wrapper,
-.ant-drawer-section {
+.ant-drawer-left > .ant-drawer-content-wrapper,
+.ant-drawer-left .ant-drawer-section {
   height: 100dvh !important;
   max-height: 100dvh !important;
 }

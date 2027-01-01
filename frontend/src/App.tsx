@@ -43,6 +43,8 @@ const { Content } = Layout;
 const MOBILE_DRAWER = 260;
 const BTN_SIZE = 32;
 const BTN_TOP = 60;
+/** Level with the middle of `.app-nodes-bar`. */
+const BTN_TOP_IN_BAR = 19;
 
 /** The content area's slots: each top-level page, and one for all of Settings. */
 type Slot = 'dashboard' | 'inbounds' | 'outbounds' | 'rules' | 'clients' | 'nodes' | 'settings';
@@ -358,12 +360,16 @@ function AdminApp() {
           aria-label="toggle sidebar"
           style={{
             position: 'fixed',
-            top: BTN_TOP,
+            // The Nodes page has a bar of its own on a phone, and a card right
+            // under it where the button would otherwise sit.
+            top: current === 'nodes' && !screens.md ? BTN_TOP_IN_BAR : BTN_TOP,
             left: 0,
             width: BTN_SIZE,
             height: BTN_SIZE,
             transform: `translateX(${animX}px)`,
-            transition: animate ? 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)' : 'none',
+            transition: animate
+              ? 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), top 0.28s cubic-bezier(0.4, 0, 0.2, 1)'
+              : 'none',
             background: token.colorBgElevated,
             borderTop: `1px solid ${token.colorBorderSecondary}`,
             borderRight: `1px solid ${token.colorBorderSecondary}`,
