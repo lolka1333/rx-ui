@@ -7,7 +7,7 @@ import { Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { PortHoppingFields } from '@/components/PortHoppingFields';
 import { QuicTuning } from './QuicTuning';
-import { Section, SideBySide } from '../widgets';
+import { Section } from '../widgets';
 import type { FormMasqueradeKind, FormValues } from '../form/types';
 
 export function HysteriaTab() {
@@ -68,24 +68,20 @@ export function HysteriaTab() {
           >
             <Input placeholder="https://example.com" />
           </Form.Item>
-          <SideBySide>
-            <Form.Item
-              name="hysteria_masq_proxy_rewrite_host"
-              label={t('inbounds.hysteriaMasqProxyRewriteHost')}
-              valuePropName="checked"
-              style={{ flex: 1 }}
-            >
-              <Switch />
-            </Form.Item>
-            <Form.Item
-              name="hysteria_masq_proxy_insecure"
-              label={t('inbounds.hysteriaMasqProxyInsecure')}
-              valuePropName="checked"
-              style={{ flex: 1 }}
-            >
-              <Switch />
-            </Form.Item>
-          </SideBySide>
+          <Form.Item
+            name="hysteria_masq_proxy_rewrite_host"
+            label={t('inbounds.hysteriaMasqProxyRewriteHost')}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
+          <Form.Item
+            name="hysteria_masq_proxy_insecure"
+            label={t('inbounds.hysteriaMasqProxyInsecure')}
+            valuePropName="checked"
+          >
+            <Switch />
+          </Form.Item>
           <Form.Item
             name="hysteria_masq_proxy_x_forwarded"
             label={t('inbounds.hysteriaMasqProxyXForwarded')}
