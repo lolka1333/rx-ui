@@ -15,6 +15,7 @@ import type {
   VlessXorMode,
   XhttpMode,
 } from '@/api/types';
+import type { FinalMaskTransport } from '@/api/finalmaskSupport';
 // Reuse the inbound form's header collapser + finalmask builder so ws/xhttp
 // headers and the FinalMask cipher serialize identically on both sides.
 import { uuid } from '@/lib/id';
@@ -164,6 +165,19 @@ export const MASQUE_DEFAULT_SNI = 'consumer-masque.cloudflareclient.com';
  *  transport, security, masks and mux are neither offered nor sent. */
 function isSelfContained(kind: OutboundProtocol): boolean {
   return kind === 'wireguard' || kind === 'masque';
+}
+
+/** The transport whose masks this outbound may carry, or `undefined` while
+ *  there is nothing to judge: the form's fields have not registered yet, or the
+ *  protocol carries no mask at all. Never a stand-in value — judged as `tcp`, a
+ *  Hysteria outbound had its noise, salamander or xicmp mask switched off just
+ *  by being opened, and the next save dropped it for good. */
+export function finalMaskTransport(
+  protocol: OutboundProtocol | undefined,
+  network: OutboundNetwork | undefined,
+): FinalMaskTransport | undefined {
+  if (protocol === 'hysteria') return 'hysteria';
+  return protocol === 'vless' ? network : undefined;
 }
 
 export const OUTBOUND_DEFAULTS: OutboundFormValues = {

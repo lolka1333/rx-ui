@@ -42,6 +42,7 @@ import {
 import {
   MASQUE_DEFAULT_SNI,
   OUTBOUND_DEFAULTS,
+  finalMaskTransport,
   outboundToForm,
   type OutboundFormValues,
   type OutboundNetwork,
@@ -125,8 +126,8 @@ export const OutboundForm = memo(function OutboundForm({
   // Drop a mask this transport cannot run — the outbound half of the rule the
   // inbound form applies in `useProtocolGuards`.
   useFinalMaskGuard(
-    isHysteria ? 'hysteria' : (network ?? 'tcp'),
-    security ?? 'none',
+    finalMaskTransport(protocol, network),
+    security,
     () => form.getFieldValue('finalmask_kind'),
     () => form.setFieldValue('finalmask_kind', 'none'),
   );

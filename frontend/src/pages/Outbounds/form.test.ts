@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomOutbound } from '@/api/types';
-import { OUTBOUND_DEFAULTS, formToOutbound, outboundToForm, type OutboundFormValues } from './form';
+import {
+  OUTBOUND_DEFAULTS,
+  finalMaskTransport,
+  formToOutbound,
+  outboundToForm,
+  type OutboundFormValues,
+} from './form';
 
 // The same property as the inbound form's (see Inbounds/form/adapters.test.ts):
 // in every shape an outbound can take, a form field that changes what is saved
@@ -161,5 +167,29 @@ describe('hysteria QUIC tuning the form does not show', () => {
     };
     const again = formToOutbound(outboundToForm(stored), stored);
     expect(again.transport.kind === 'hysteria' && again.transport.quic_params?.max_incoming_streams).toBe(64);
+  });
+});
+
+describe('the transport a mask is judged against', () => {
+  // On the first render `useWatch` answers `undefined` for every field. Guessing
+  // `tcp` there switched off a Hysteria outbound's noise mask on open.
+  it('stays unknown until the form knows its protocol', () => {
+    expect(finalMaskTransport(undefined, undefined)).toBeUndefined();
+    expect(finalMaskTransport(undefined, 'tcp')).toBeUndefined();
+    expect(finalMaskTransport('vless', undefined)).toBeUndefined();
+  });
+
+  it('is hysteria whatever the hidden network field holds', () => {
+    expect(finalMaskTransport('hysteria', undefined)).toBe('hysteria');
+    expect(finalMaskTransport('hysteria', 'tcp')).toBe('hysteria');
+  });
+
+  it('follows the network of a VLESS outbound', () => {
+    expect(finalMaskTransport('vless', 'ws')).toBe('ws');
+  });
+
+  it('is absent for tunnels, which carry no mask', () => {
+    expect(finalMaskTransport('wireguard', 'tcp')).toBeUndefined();
+    expect(finalMaskTransport('masque', 'tcp')).toBeUndefined();
   });
 });
