@@ -182,6 +182,8 @@ async fn apply(state: AppState, file: PathBuf) -> AppResult<RestoreResult> {
     if let Err(e) = crate::trust_store::apply(&state.db).await {
         tracing::warn!("trust store not applied after the restore: {e:#}");
     }
+    // The inbounds built below read their certificates from these files.
+    crate::acme::write_all_files(&state.db).await;
     let xray_error = rebuild_xray(&state).await.err();
     Ok(RestoreResult {
         panel_restart,

@@ -173,19 +173,9 @@ pub fn build_hysteria2_share_link(
     // validation, so a self-signed inbound connects with no per-client step.
     // Left off (and `insecure=0` kept) for a real CA cert, whose renewals would
     // otherwise break every pinned client.
-    if tls.self_signed == Some(true) {
-        // The operator flagged this cert as self-signed, so clients must pin it
-        // (`insecure=1` is dead in this fork). If the pin can't be derived — a
-        // `Path`-sourced cert we don't read here, or an unparseable PEM — the
-        // link would be silently unusable (`insecure=0` against an untrusted
-        // cert), so fail loudly instead of shipping a dead link.
-        let pin = tls.cert_pin_sha256().ok_or_else(|| {
-            anyhow::anyhow!(
-                "hysteria2 inbound {} is marked self-signed but its cert fingerprint can't be \
-                 derived — use an inline PEM certificate, not a file path",
-                inbound.tag
-            )
-        })?;
+    // No pin to be had (an unreadable file, a broken PEM) fails here: with
+    // `insecure=0` the link would be silently dead.
+    if let Some(pin) = tls.link_pin()? {
         params.push(("pinSHA256".to_owned(), pin));
     }
     // ECH, under the same `ech=` the vless builder uses — v2rayN
@@ -322,15 +312,8 @@ pub fn build_vless_share_link(
     // for hysteria2, a pin that can't be derived fails here rather than ship a
     // link no client can verify.
     if let SecurityConfig::Tls(tls) = &inbound.security
-        && tls.self_signed == Some(true)
+        && let Some(pin) = tls.link_pin()?
     {
-        let pin = tls.cert_pin_sha256().ok_or_else(|| {
-            anyhow::anyhow!(
-                "inbound {} is marked self-signed but its cert fingerprint can't be \
-                 derived — use an inline PEM certificate, not a file path",
-                inbound.tag
-            )
-        })?;
         params.push(("pcs".to_owned(), pin));
     }
     // FinalMask, when active, rides along as `fm=` so the client app
@@ -1149,9 +1132,9 @@ mod tests {
 
     #[test]
     fn hysteria2_self_signed_path_cert_is_rejected() {
-        // A `Path`-sourced cert isn't read here, so no pin can be derived.
-        // Rather than ship a dead link (self-signed + insecure=0 with no pin,
-        // which no client can verify), the builder fails loudly.
+        // No such file, so no pin can be derived. Rather than ship a dead link
+        // (self-signed + insecure=0 with no pin, which no client can verify),
+        // the builder fails loudly.
         let mut tls = tls_self_signed("hy.example.com", true);
         tls.certificates[0].source = TlsCertSource::Path;
         tls.certificates[0].cert = "/etc/xray/hy.crt".into();

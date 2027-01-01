@@ -30,15 +30,6 @@ export function isExpired(cert: CertInfo, now = Date.now() / 1000): boolean {
   return cert.not_after < now;
 }
 
-/** `17.01.2038` in Russian, `01/17/2038` in English. */
-export function fmtCertDate(unix: number, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(new Date(unix * 1000));
-}
-
 /** The first and last eight bytes: enough to tell two roots apart at a glance,
  *  short enough for a table cell. The full one is a hover away. */
 export function shortFingerprint(fp: string): string {

@@ -27,6 +27,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { fmtCertDate } from '@/lib/certDate';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
 import { LoadError, LoadStale } from '@/components/LoadState';
@@ -43,7 +44,6 @@ import {
   cnOf,
   expiryOf,
   fileToPem,
-  fmtCertDate,
   isExpired,
   pemFileName,
   saveText,

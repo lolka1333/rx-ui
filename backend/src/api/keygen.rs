@@ -23,7 +23,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     protocols::vless::VlessEncryptionAuth,
-    security::tls::pem_pin_sha256,
+    security::tls::TlsCertificate,
     xray::keygen::{
         self, EchKeyBundle, RealityKeypair, SelfSignedCert, VlessEncryptionKeypair,
         WireguardKeypair,
@@ -84,18 +84,13 @@ async fn tls_cert(
         .map_err(|e| AppError::BadRequest(e.to_string()))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct CertPinRequest {
-    /// PEM; the first certificate in it is the one pinned.
-    pub certificate: String,
-}
-
 /// The pin of the certificate in the inbound form, which shows it next to the
 /// certificate. Computed here rather than in the browser: this is the function
-/// the share links use, and a page served over plain HTTP has no
-/// `crypto.subtle`. `null` when the text holds no certificate.
-async fn cert_pin(_user: AuthUser, Json(req): Json<CertPinRequest>) -> Json<Option<String>> {
-    Json(pem_pin_sha256(&req.certificate))
+/// the share links use, the certificate may be a file on this server, and a page
+/// served over plain HTTP has no `crypto.subtle`. `null` when there is no
+/// certificate to read.
+async fn cert_pin(_user: AuthUser, Json(cert): Json<TlsCertificate>) -> Json<Option<String>> {
+    Json(cert.pin_sha256())
 }
 
 /// Generate a fresh Reality x25519 keypair. Side-effect-free: nothing is

@@ -120,13 +120,13 @@ key: string,
  */
 pin_sha256: string, };
 
-export type TlsCertSource = "inline" | "path";
+export type TlsCertSource = "inline" | "path" | "acme";
 
 export type TlsCertUsage = "encipherment" | "verify" | "issue";
 
 export type TlsCertificate = { source: TlsCertSource, 
 /**
- * PEM blob (Inline) or filesystem path (Path).
+ * PEM blob (Inline), filesystem path (Path) or domain (Acme).
  */
 cert: string, key: string, usage: TlsCertUsage, ocsp_stapling: number, build_chain: boolean, one_time_loading: boolean, };
 

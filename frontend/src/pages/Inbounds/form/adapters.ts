@@ -547,9 +547,10 @@ function buildTransport(v: FormValues): TransportConfig {
 }
 
 /** Whether a certificate row is saved: one with either half missing is dropped.
- *  The first row that is saved is the one share links pin. */
+ *  A Let's Encrypt one is just its domain. The first row that is saved is the
+ *  one share links pin. */
 export function isFilledCert(c: TlsCertificate | undefined): boolean {
-  return Boolean(c?.cert?.trim() && c.key?.trim());
+  return Boolean(c?.cert?.trim() && (c.source === 'acme' || c.key?.trim()));
 }
 
 function buildSecurity(v: FormValues): SecurityConfig {

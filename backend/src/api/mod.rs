@@ -1,3 +1,4 @@
+pub mod acme;
 pub mod auth;
 pub mod backup;
 pub mod clients;
@@ -24,6 +25,7 @@ pub fn router(state: AppState) -> Router {
         // won't route to the fallback on its own.
         .route("/", get(static_assets::serve_index_root))
         .route("/api/health", get(|| async { "ok" }))
+        .nest("/api/acme", acme::routes())
         .nest("/api/auth", auth::routes())
         .nest("/api/backup", backup::routes())
         .nest("/api/dashboard", dashboard::routes())

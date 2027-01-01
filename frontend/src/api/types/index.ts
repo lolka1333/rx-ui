@@ -83,6 +83,8 @@ export type {
   SystemToken,
 } from './settings';
 
+export type { AcmeCert, AcmeIssued } from './acme';
+
 export type { BackupCounts, BackupInspect, BackupSummary, RestoreResult } from './backup';
 
 export type {

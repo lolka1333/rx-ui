@@ -26,6 +26,9 @@ pub async fn bootstrap(state: &AppState) -> anyhow::Result<()> {
     if let Err(e) = crate::trust_store::apply(&state.db).await {
         tracing::warn!("trust store not applied: {e:#}");
     }
+    // Same for the Let's Encrypt certificates: the inbounds pushed later are
+    // built from these files.
+    crate::acme::write_all_files(&state.db).await;
     // Match by absolute path so we never adopt an unrelated xray.exe that
     // happens to live elsewhere on the host (e.g. v2rayN's bundled copy
     // under `Downloads/v2rayN-...`) — taking that over would mean we'd

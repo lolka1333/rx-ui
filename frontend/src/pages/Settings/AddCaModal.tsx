@@ -12,10 +12,11 @@ import { useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { fmtCertDate } from '@/lib/certDate';
 import { apiErrorMessage } from '@/api/errors';
 import { AutoHeight } from '@/components/AutoHeight';
 import type { InspectedCert } from '@/api/types';
-import { cnOf, expiryOf, fileToPem, fmtCertDate, isExpired } from './trustCert';
+import { cnOf, expiryOf, fileToPem, isExpired } from './trustCert';
 
 export type AddMode = 'paste' | 'file' | 'server';
 

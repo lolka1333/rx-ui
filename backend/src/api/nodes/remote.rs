@@ -578,10 +578,14 @@ async fn relay(
     })
 }
 
-/// Calls the node answers only once a download is done: an xray release, or
-/// the geofiles (two lists of some 20 MB, then a restart).
+/// Calls the node answers only once a download is done — an xray release, or
+/// the geofiles (two lists of some 20 MB, then a restart) — or once Let's
+/// Encrypt has checked a domain.
 fn slow(path: &str) -> bool {
-    matches!(path, "/xray/install" | "/xray/geofiles/update")
+    matches!(
+        path,
+        "/xray/install" | "/xray/geofiles/update" | "/acme/issue"
+    )
 }
 
 fn respond(status: StatusCode, body: Vec<u8>) -> AppResult<Response> {
@@ -882,9 +886,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn downloads_get_the_long_timeout() {
+    fn slow_calls_get_the_long_timeout() {
         assert!(slow("/xray/install"));
         assert!(slow("/xray/geofiles/update"));
+        assert!(slow("/acme/issue"));
         assert!(!slow("/xray/geofiles"));
         assert!(!slow("/xray/restart"));
         assert!(!slow("/outbounds"));

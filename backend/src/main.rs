@@ -1,3 +1,4 @@
+mod acme;
 mod api;
 mod auth;
 mod db;
@@ -386,6 +387,9 @@ fn spawn_background_tasks(state: &AppState) {
     // then the shared quota. Nothing to read and nothing to do with no nodes.
     api::nodes::traffic::spawn_poller(state.clone());
 
+    // Let's Encrypt certificates of the inbounds, renewed in their last third.
+    acme::spawn_renewals(state.db.clone());
+
     // Nightly geofile refresh; idle unless the operator picked a source AND
     // enabled auto-update, both re-read on every tick.
     api::xray::spawn_geofile_updater(state.clone());
@@ -461,6 +465,10 @@ pub async fn build_router(state: AppState) -> axum::Router {
             axum::routing::get(static_assets::serve_asset),
         )
         .route("/healthz", axum::routing::get(|| async { "ok" }))
+        // The CA's check of a domain, when it reaches the panel rather than the
+        // port-80 listener an order opens: the panel on port 80 itself, or a
+        // proxy there passing the path on. 404 unless an order is open.
+        .merge(acme::challenge::routes())
         // gzip for whoever asks: a main panel reads this one's client and
         // inbound lists every 15 s when it is a node, and JSON shrinks about
         // tenfold. Images and gRPC are left alone by the layer's defaults.

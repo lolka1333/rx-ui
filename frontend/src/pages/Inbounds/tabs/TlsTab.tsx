@@ -1,11 +1,11 @@
 //! TLS security tab — multi-cert array editor + transport-level knobs.
 //!
-//! Each cert entry is either an inline PEM blob (stored verbatim in the
-//! panel DB, so backups are self-contained) or a filesystem path that
-//! xray re-reads at handshake time (the path mode hand-offs cert
-//! rotation to an external tool — certbot, vault-agent, etc.). Per-cert
-//! we surface `usage` / OCSP stapling / chain-build / one-time-loading
-//! knobs which mirror xray's `Certificate` proto.
+//! Each cert entry is an inline PEM blob (stored verbatim in the panel DB, so
+//! backups are self-contained), files on the server that the core re-reads every
+//! hour (rotation is someone else's job — certbot, vault-agent, etc.), or a
+//! Let's Encrypt certificate the panel gets and renews itself. Per-cert we
+//! surface `usage` / OCSP stapling / chain-build / one-time-loading knobs which
+//! mirror xray's `Certificate` proto.
 //!
 //! Top-level knobs cover the full operator-relevant surface of xray's
 //! `tls::Config`: server-name override, ALPN, min/max version, cipher
@@ -18,7 +18,6 @@ import {
   Form,
   Input,
   InputNumber,
-  Popconfirm,
   Radio,
   Select,
   Switch,
@@ -32,15 +31,16 @@ import {
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { firstPemCert, pemRule } from '@/lib/pem';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
+import { fmtCertDate } from '@/lib/certDate';
 import { useApiScope } from '@/api/scope';
 import type {
+  AcmeCert,
   EchKeyBundle,
-  SelfSignedCert,
   TlsCertificate,
   TlsCertSource,
   TlsCertUsage,
@@ -49,6 +49,7 @@ import { FINGERPRINT_OPTIONS, fingerprintRule } from '../helpers';
 import { ChipGroup, Section } from '../widgets';
 import { isFilledCert } from '../form/adapters';
 import type { FormValues } from '../form/types';
+import { IssueCertModal, type IssuedCert } from './IssueCertModal';
 
 // h3 is exclusive: xray's splithttp hub only spins up a QUIC listener
 // when ALPN is exactly ["h3"] — `len == 1 && [0] == "h3"` in
@@ -117,11 +118,25 @@ const CURVE_OPTIONS = [
 
 const certPinKey = (pem: string | null) => ['cert-pin', pem] as const;
 
+const ACME_CERTS_KEY = ['acme-certs'] as const;
+
+/** A certificate row with the usual settings: a server certificate, and one in
+ *  files is re-read, so a renewed one is picked up. */
+const certRow = (source: TlsCertSource, cert: string, key: string): TlsCertificate => ({
+  source,
+  cert,
+  key,
+  usage: 'encipherment',
+  ocsp_stapling: 0,
+  build_chain: false,
+  one_time_loading: false,
+});
+
 export function TlsTab() {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const qc = useQueryClient();
-  const { base } = useApiScope();
+  const { key } = useApiScope();
   const form = Form.useFormInstance<FormValues>();
   // Read the current TLS `server_name` so the ECH keygen's `public_name`
   // matches whatever the operator is exposing. Falls back to xray's own
@@ -147,46 +162,44 @@ export function TlsTab() {
       message.error(apiErrorMessage(err) ?? t('inbounds.tlsEchGenerateError')),
   });
 
-  // Self-signed certificate on demand. Usable for every protocol that reaches
-  // this tab: the share link carries its pin (`pinSHA256=` for Hysteria 2,
-  // `pcs=` for VLESS), so a client pins it instead of refusing it. Asked of
-  // the server the inbound is on: with no SNI the certificate names its address.
-  const certs = Form.useWatch('tls_certificates', form) as TlsCertificate[] | undefined;
+  // A certificate on demand: self-signed or from Let's Encrypt. Asked of the
+  // server the inbound is on: with no SNI the self-signed one names its
+  // address, and Let's Encrypt checks the domain by calling on that server.
+  // `preserve` here and in the rows: a Let's Encrypt row has no fields of its
+  // own, and an ordinary watch sees only what some field is bound to.
+  const certs = Form.useWatch('tls_certificates', { form, preserve: true }) as
+    | TlsCertificate[]
+    | undefined;
   const selfSigned = Boolean(Form.useWatch('tls_self_signed', form));
+  const [issuing, setIssuing] = useState(false);
   const hasCert = (certs ?? []).some((c) => Boolean(c?.cert?.trim()));
-  const pinned = selfSigned ? certs?.find(isFilledCert) : undefined;
-  const certKeygen = useMutation({
-    mutationFn: async (sn: string) =>
-      (
-        await apiClient.post<SelfSignedCert>(`${base}/keygen/tls-cert`, undefined, {
-          params: sn.trim() ? { server_name: sn.trim() } : {},
-        })
-      ).data,
-    onSuccess: (issued) => {
-      // In place of the certificate the links pin; the others stay.
-      const rows = (form.getFieldValue('tls_certificates') ?? []) as TlsCertificate[];
-      const at = Math.max(0, rows.findIndex(isFilledCert));
-      form.setFieldValue('tls_certificates', [
-        ...rows.slice(0, at),
-        {
-          source: 'inline',
-          cert: issued.certificate,
-          key: issued.key,
-          usage: 'encipherment',
-          ocsp_stapling: 0,
-          build_chain: false,
-          one_time_loading: true,
-        } satisfies TlsCertificate,
-        ...rows.slice(at + 1),
-      ]);
-      form.setFieldValue('tls_self_signed', true);
-      qc.setQueryData(certPinKey(firstPemCert(issued.certificate)), issued.pin_sha256);
+  // The certificate the links speak for.
+  const main = certs?.find(isFilledCert);
+  const fromCa = main?.source === 'acme';
+  const onIssued = (result: IssuedCert) => {
+    setIssuing(false);
+    const row =
+      result.kind === 'self'
+        ? certRow('inline', result.cert.certificate, result.cert.key)
+        : certRow('acme', result.issued.cert.domain, '');
+    // In place of the main one; the others stay.
+    const rows = (form.getFieldValue('tls_certificates') ?? []) as TlsCertificate[];
+    const at = Math.max(0, rows.findIndex(isFilledCert));
+    form.setFieldValue('tls_certificates', [...rows.slice(0, at), row, ...rows.slice(at + 1)]);
+    form.setFieldValue('tls_self_signed', result.kind === 'self');
+    if (result.kind === 'self') {
+      const pem = firstPemCert(result.cert.certificate);
+      qc.setQueryData(certPinKey(pem), result.cert.pin_sha256);
       message.success(t('inbounds.tlsCertGenerated'));
-    },
-    onError: (err: unknown) =>
-      message.error(apiErrorMessage(err) ?? t('inbounds.tlsCertGenerateError')),
-  });
-  const generateCert = () => certKeygen.mutate(tlsServerName);
+      return;
+    }
+    // Clients have to ask for the very name it was issued for.
+    form.setFieldValue('tls_server_name', result.issued.cert.domain);
+    void qc.invalidateQueries({ queryKey: key(...ACME_CERTS_KEY) });
+    message.success(
+      t(result.issued.reused ? 'inbounds.tlsAcmeReused' : 'inbounds.tlsCertGenerated'),
+    );
+  };
 
   const tlsVerOpts = useMemo(
     () => [
@@ -236,64 +249,47 @@ export function TlsTab() {
               />
             ))}
             <Form.Item>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <Button
                   type="dashed"
-                  onClick={() =>
-                    add({
-                      source: 'inline' as TlsCertSource,
-                      cert: '',
-                      key: '',
-                      usage: 'encipherment' as TlsCertUsage,
-                      ocsp_stapling: 0,
-                      build_chain: false,
-                      one_time_loading: true,
-                    })
-                  }
+                  onClick={() => add(certRow('inline', '', ''))}
                   icon={<PlusOutlined />}
                   style={{ flex: 1 }}
                 >
                   {t('inbounds.tlsAddCertificate')}
                 </Button>
-                {/* Replacing a certificate changes the pin every client holds,
-                    so a filled one is only swapped after a confirm. */}
-                <Popconfirm
-                    disabled={!hasCert}
-                    title={t('inbounds.tlsCertReplaceConfirm')}
-                    description={
-                      <div style={{ maxWidth: 360 }}>{t('inbounds.tlsCertReplaceWarning')}</div>
-                    }
-                    okType="danger"
-                    cancelText={t('common.cancel')}
-                    onConfirm={generateCert}
-                  >
-                    <Tooltip title={t('inbounds.tlsCertGenerateHint')}>
-                      <Button
-                        type="dashed"
-                        icon={<SafetyCertificateOutlined />}
-                        loading={certKeygen.isPending}
-                        onClick={hasCert ? undefined : generateCert}
-                        style={{ flex: 1 }}
-                      >
-                        {t('inbounds.tlsCertGenerate')}
-                      </Button>
-                    </Tooltip>
-                </Popconfirm>
+                <Button
+                  type="dashed"
+                  icon={<SafetyCertificateOutlined />}
+                  onClick={() => setIssuing(true)}
+                  style={{ flex: 1 }}
+                >
+                  {t('inbounds.tlsCertGenerate')}
+                </Button>
               </div>
             </Form.Item>
           </>
         )}
       </Form.List>
+      <IssueCertModal
+        open={issuing}
+        serverName={tlsServerName.trim()}
+        replaces={hasCert}
+        fromCa={fromCa}
+        onIssued={onIssued}
+        onClose={() => setIssuing(false)}
+      />
 
       <Form.Item
         name="tls_self_signed"
         label={t('inbounds.tlsSelfSigned')}
         tooltip={t('inbounds.tlsSelfSignedTooltip')}
         valuePropName="checked"
+        hidden={fromCa}
       >
         <Switch size="small" />
       </Form.Item>
-      {pinned && <CertPin cert={pinned} />}
+      {main && selfSigned && !fromCa && <CertPin cert={main} />}
 
       <Form.Item
         name="tls_server_name"
@@ -443,20 +439,33 @@ export function TlsTab() {
  * what an outbound on another server is set to by hand. It is derived from the
  * certificate, so a new pin means a new certificate.
  *
- * Read off the PEM in the form, saved or not, by the same backend function the
- * links use. A certificate given as a path has none — the panel does not read
- * the file, and links for it are refused for that reason.
+ * Read off the certificate in the form, saved or not, by the same backend
+ * function the links use; one given as a path is read on the inbound's server.
  */
 function CertPin({ cert }: { cert: TlsCertificate }) {
   const { t } = useTranslation();
+  const { base } = useApiScope();
   const isPath = cert.source === 'path';
-  const pem = isPath ? null : firstPemCert(cert.cert);
+  const path = cert.cert.trim();
+  // A path is typed by hand: wait for a pause before reading the file.
+  const [settledPath, setSettledPath] = useState(path);
+  useEffect(() => {
+    const id = setTimeout(() => setSettledPath(path), 400);
+    return () => clearTimeout(id);
+  }, [path]);
+  const from = isPath ? settledPath : firstPemCert(cert.cert);
   const { data: pin, isFetching } = useQuery({
-    queryKey: certPinKey(pem),
+    queryKey: isPath ? ['cert-pin', base, from] : certPinKey(from),
     queryFn: async () =>
-      (await apiClient.post<string | null>('/keygen/cert-pin', { certificate: pem })).data,
-    enabled: pem !== null,
-    staleTime: Infinity,
+      (
+        await apiClient.post<string | null>(
+          `${isPath ? base : ''}/keygen/cert-pin`,
+          certRow(cert.source, from ?? '', ''),
+        )
+      ).data,
+    enabled: Boolean(from),
+    // A file may change behind the path; a PEM is what it is.
+    staleTime: isPath ? 0 : Infinity,
   });
   return (
     <Form.Item
@@ -469,9 +478,7 @@ function CertPin({ cert }: { cert: TlsCertificate }) {
         readOnly
         value={pin ?? ''}
         status={!pin && !isFetching ? 'warning' : undefined}
-        placeholder={
-          isFetching ? '' : t(isPath ? 'inbounds.tlsCertPinPath' : 'inbounds.tlsCertPinUnreadable')
-        }
+        placeholder={isFetching ? '' : t('inbounds.tlsCertPinUnreadable')}
         style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
         suffix={pin ? <Typography.Text copyable={{ text: pin }} /> : undefined}
       />
@@ -503,14 +510,16 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
   const { t } = useTranslation();
   const form = Form.useFormInstance();
   const source =
-    (Form.useWatch(['tls_certificates', name, 'source'], form) as TlsCertSource | undefined) ??
-    'inline';
+    (Form.useWatch(['tls_certificates', name, 'source'], { form, preserve: true }) as
+      | TlsCertSource
+      | undefined) ?? 'inline';
   const isInline = source === 'inline';
   // The core builds a chain only for certificates it issues on the fly
   // from this one; on any other usage the switch would do nothing.
   const isIssuer =
     (Form.useWatch(['tls_certificates', name, 'usage'], form) as TlsCertUsage | undefined) ===
     'issue';
+  const isAcme = source === 'acme';
   return (
     <div
       style={{
@@ -526,25 +535,31 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          marginBottom: 14,
+          marginBottom: isAcme ? 6 : 14,
         }}
       >
         <Typography.Text type="secondary" style={{ fontSize: 12, minWidth: 22 }}>
           #{name + 1}
         </Typography.Text>
-        <Form.Item name={[name, 'source']} noStyle>
-          <Radio.Group
-            options={[
-              { value: 'inline', label: t('inbounds.tlsCertSourceInline') },
-              { value: 'path', label: t('inbounds.tlsCertSourcePath') },
-            ]}
-            optionType="button"
-            size="small"
-          />
-        </Form.Item>
-        <Tooltip title={t('inbounds.tlsCertSourceTooltip')}>
-          <QuestionCircleOutlined style={{ opacity: 0.45, fontSize: 13, cursor: 'help' }} />
-        </Tooltip>
+        {isAcme ? (
+          <Typography.Text strong>Let&apos;s Encrypt</Typography.Text>
+        ) : (
+          <>
+            <Form.Item name={[name, 'source']} noStyle>
+              <Radio.Group
+                options={[
+                  { value: 'inline', label: t('inbounds.tlsCertSourceInline') },
+                  { value: 'path', label: t('inbounds.tlsCertSourcePath') },
+                ]}
+                optionType="button"
+                size="small"
+              />
+            </Form.Item>
+            <Tooltip title={t('inbounds.tlsCertSourceTooltip')}>
+              <QuestionCircleOutlined style={{ opacity: 0.45, fontSize: 13, cursor: 'help' }} />
+            </Tooltip>
+          </>
+        )}
         <div style={{ flex: 1 }} />
         <Button
           type="text"
@@ -555,64 +570,108 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
           aria-label={t('inbounds.tlsRemoveCertificate')}
         />
       </div>
-      <PemField
-        name={[name, 'cert']}
-        label={isInline ? t('inbounds.tlsCertPem') : t('inbounds.tlsCertPath')}
-        tooltip={isInline ? t('inbounds.tlsCertPemTooltip') : t('inbounds.tlsCertPathTooltip')}
-        invalidMessage={t('inbounds.tlsCertPemInvalid')}
-        inlinePlaceholder={'-----BEGIN CERTIFICATE-----\nMIIDxz...\n-----END CERTIFICATE-----'}
-        pathPlaceholder="/etc/letsencrypt/live/example.com/fullchain.pem"
-        isInline={isInline}
-      />
-      <PemField
-        name={[name, 'key']}
-        label={isInline ? t('inbounds.tlsKeyPem') : t('inbounds.tlsKeyPath')}
-        tooltip={isInline ? t('inbounds.tlsKeyPemTooltip') : t('inbounds.tlsKeyPathTooltip')}
-        invalidMessage={t('inbounds.tlsKeyPemInvalid')}
-        inlinePlaceholder={'-----BEGIN PRIVATE KEY-----\nMIIEvQ...\n-----END PRIVATE KEY-----'}
-        pathPlaceholder="/etc/letsencrypt/live/example.com/privkey.pem"
-        isInline={isInline}
-      />
-      <div style={{ display: 'flex', columnGap: 12, rowGap: 0, flexWrap: 'wrap' }}>
-        <Form.Item
-          name={[name, 'usage']}
-          label={t('inbounds.tlsCertUsage')}
-          tooltip={t('inbounds.tlsCertUsageTooltip')}
-          style={{ marginBottom: 12, minWidth: 180 }}
-        >
-          <Select options={usageOpts} size="small" />
-        </Form.Item>
-        <Form.Item
-          name={[name, 'ocsp_stapling']}
-          label={t('inbounds.tlsOcspStapling')}
-          tooltip={t('inbounds.tlsOcspStaplingTooltip')}
-          style={{ marginBottom: 12, minWidth: 160 }}
-        >
-          <InputNumber min={0} placeholder="0" size="small" />
-        </Form.Item>
-        {isIssuer && (
-          <Form.Item
-            name={[name, 'build_chain']}
-            label={t('inbounds.tlsBuildChain')}
-            tooltip={t('inbounds.tlsBuildChainTooltip')}
-            valuePropName="checked"
-          >
-            <Switch size="small" />
-          </Form.Item>
-        )}
-        {/* one_time_loading hidden when source=inline (it's forced true
-            by the backend — no file to watch). Surface only for path. */}
-        {!isInline && (
-          <Form.Item
-            name={[name, 'one_time_loading']}
-            label={t('inbounds.tlsOneTimeLoading')}
-            tooltip={t('inbounds.tlsOneTimeLoadingTooltip')}
-            valuePropName="checked"
-          >
-            <Switch size="small" />
-          </Form.Item>
-        )}
-      </div>
+      {isAcme ? (
+        <AcmeStatus name={name} />
+      ) : (
+        <>
+          <PemField
+            name={[name, 'cert']}
+            label={isInline ? t('inbounds.tlsCertPem') : t('inbounds.tlsCertPath')}
+            tooltip={isInline ? t('inbounds.tlsCertPemTooltip') : t('inbounds.tlsCertPathTooltip')}
+            invalidMessage={t('inbounds.tlsCertPemInvalid')}
+            inlinePlaceholder={'-----BEGIN CERTIFICATE-----\nMIIDxz...\n-----END CERTIFICATE-----'}
+            pathPlaceholder="/etc/letsencrypt/live/example.com/fullchain.pem"
+            isInline={isInline}
+          />
+          <PemField
+            name={[name, 'key']}
+            label={isInline ? t('inbounds.tlsKeyPem') : t('inbounds.tlsKeyPath')}
+            tooltip={isInline ? t('inbounds.tlsKeyPemTooltip') : t('inbounds.tlsKeyPathTooltip')}
+            invalidMessage={t('inbounds.tlsKeyPemInvalid')}
+            inlinePlaceholder={'-----BEGIN PRIVATE KEY-----\nMIIEvQ...\n-----END PRIVATE KEY-----'}
+            pathPlaceholder="/etc/letsencrypt/live/example.com/privkey.pem"
+            isInline={isInline}
+          />
+          <div style={{ display: 'flex', columnGap: 12, rowGap: 0, flexWrap: 'wrap' }}>
+            <Form.Item
+              name={[name, 'usage']}
+              label={t('inbounds.tlsCertUsage')}
+              tooltip={t('inbounds.tlsCertUsageTooltip')}
+              style={{ marginBottom: 12, minWidth: 180 }}
+            >
+              <Select options={usageOpts} size="small" />
+            </Form.Item>
+            <Form.Item
+              name={[name, 'ocsp_stapling']}
+              label={t('inbounds.tlsOcspStapling')}
+              tooltip={t('inbounds.tlsOcspStaplingTooltip')}
+              style={{ marginBottom: 12, minWidth: 160 }}
+            >
+              <InputNumber min={0} placeholder="0" size="small" />
+            </Form.Item>
+            {isIssuer && (
+              <Form.Item
+                name={[name, 'build_chain']}
+                label={t('inbounds.tlsBuildChain')}
+                tooltip={t('inbounds.tlsBuildChainTooltip')}
+                valuePropName="checked"
+              >
+                <Switch size="small" />
+              </Form.Item>
+            )}
+            {/* one_time_loading hidden when source=inline (it's forced true
+                by the backend — no file to watch). Surface only for path. */}
+            {!isInline && (
+              <Form.Item
+                name={[name, 'one_time_loading']}
+                label={t('inbounds.tlsOneTimeLoading')}
+                tooltip={t('inbounds.tlsOneTimeLoadingTooltip')}
+                valuePropName="checked"
+              >
+                <Switch size="small" />
+              </Form.Item>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What there is to say about a Let's Encrypt certificate: whose it is, how long
+ *  it has, and whether renewing it went wrong. Nothing in it is typed in. */
+function AcmeStatus({ name }: { name: number }) {
+  const { t, i18n } = useTranslation();
+  const { base, key } = useApiScope();
+  const form = Form.useFormInstance<FormValues>();
+  const domain = Form.useWatch(['tls_certificates', name, 'cert'], { form, preserve: true }) as
+    | string
+    | undefined;
+  const { data: held, dataUpdatedAt } = useQuery({
+    queryKey: key(...ACME_CERTS_KEY),
+    queryFn: async () => (await apiClient.get<AcmeCert[]>(`${base}/acme/certs`)).data,
+  });
+  const cert = held?.find((c) => c.domain === domain);
+  const date = cert && fmtCertDate(cert.not_after, i18n.language);
+  const expired = cert !== undefined && cert.not_after * 1000 < dataUpdatedAt;
+  return (
+    <div style={{ overflowWrap: 'anywhere' }}>
+      <div>{domain}</div>
+      {cert && (
+        <Typography.Text type={expired ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
+          {t(expired ? 'inbounds.tlsAcmeExpired' : 'inbounds.tlsAcmeValid', { date })}
+        </Typography.Text>
+      )}
+      {held && !cert && (
+        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+          {t('inbounds.tlsAcmeMissing')}
+        </Typography.Text>
+      )}
+      {cert?.last_error && (
+        <Typography.Paragraph type="danger" style={{ fontSize: 12, margin: '4px 0 0' }}>
+          {t('inbounds.tlsAcmeRenewFailed', { error: cert.last_error })}
+        </Typography.Paragraph>
+      )}
     </div>
   );
 }

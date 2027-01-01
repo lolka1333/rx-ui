@@ -355,7 +355,7 @@ pub fn generate_self_signed_cert(name: &str) -> anyhow::Result<SelfSignedCert> {
 /// name made of letters, digits and inner hyphens, with an optional leading
 /// `*.`. rcgen on its own takes any ASCII, spaces included, and a certificate
 /// for a name no client can send fails far from here with nothing pointing back.
-fn cert_subject_name(raw: &str) -> anyhow::Result<String> {
+pub fn cert_subject_name(raw: &str) -> anyhow::Result<String> {
     let name = raw.trim();
     let unbracketed = name
         .strip_prefix('[')
