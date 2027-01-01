@@ -131,6 +131,11 @@ async fn create(
     };
     let handler = crate::xray::orchestrator::inbound_to_handler_config(&inbound, &[])
         .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    state
+        .xray
+        .check_mask(&inbound.finalmask)
+        .await
+        .map_err(AppError::BadRequest)?;
 
     let protocol_json = serde_json::to_string(&inbound.protocol)?;
     let transport_json = serde_json::to_string(&inbound.transport)?;
@@ -279,6 +284,11 @@ async fn update(
         let clients = crate::api::clients::load_enabled_clients(&state.db, &id).await?;
         crate::xray::orchestrator::inbound_to_handler_config(&candidate, &clients)
             .map_err(|e| AppError::BadRequest(e.to_string()))?;
+        state
+            .xray
+            .check_mask(&candidate.finalmask)
+            .await
+            .map_err(AppError::BadRequest)?;
     }
 
     write_inbound_update_tx(&state, &id, &body).await?;
@@ -362,6 +372,12 @@ async fn delete(
 /// clients. `what` names the change for the log / error text. Callers
 /// invoke this only when the inbound is enabled.
 async fn reapply_inbound_to_xray(state: &AppState, after: &Inbound, what: &str) -> AppResult<()> {
+    // An inbound the core cannot run is not in it, so there is nothing to
+    // replace: the change is in the DB and waits there with the rest of it.
+    if let Err(e) = state.xray.check_mask(&after.finalmask).await {
+        tracing::warn!("inbound {} {what} in DB only: {e}", after.tag);
+        return Ok(());
+    }
     let clients = crate::api::clients::load_enabled_clients(&state.db, &after.id).await?;
     let _ = state.xray_client.remove_inbound(&after.tag).await;
     let handler = crate::xray::orchestrator::inbound_to_handler_config(after, &clients)
@@ -384,11 +400,23 @@ async fn reapply_inbound_to_xray(state: &AppState, after: &Inbound, what: &str) 
 /// from xray's two mask registries, the API already refuses anything outside
 /// it, and a second copy in TypeScript is a copy that will disagree one day.
 /// The shape is `{ transport: { security: [kind, …] } }` — small enough to
-/// fetch once and keep.
-async fn finalmask_support(_user: AuthUser) -> Json<serde_json::Value> {
+/// fetch once and keep until the core changes: a mask the installed one does not
+/// have is left out everywhere, which is also how the lists tell that a stored
+/// one cannot run.
+async fn finalmask_support(
+    _user: AuthUser,
+    State(state): State<AppState>,
+) -> Json<serde_json::Value> {
     use crate::security::SecurityKind;
     use crate::transports::{TransportKind, finalmask::supported_kinds};
 
+    let core = state.xray.version().await;
+    let here = |mut kinds: Vec<&'static str>| {
+        if let Some(tag) = &core {
+            kinds.retain(|k| crate::xray::control::version_has_mask(tag, k));
+        }
+        serde_json::json!(kinds)
+    };
     let mut out = serde_json::Map::new();
     for transport in [
         TransportKind::Tcp,
@@ -400,7 +428,7 @@ async fn finalmask_support(_user: AuthUser) -> Json<serde_json::Value> {
         for security in [SecurityKind::None, SecurityKind::Tls, SecurityKind::Reality] {
             per_security.insert(
                 security.as_db_str().to_owned(),
-                serde_json::json!(supported_kinds(transport, security)),
+                here(supported_kinds(transport, security)),
             );
         }
         out.insert(
@@ -415,7 +443,7 @@ async fn finalmask_support(_user: AuthUser) -> Json<serde_json::Value> {
     let wg = crate::transports::finalmask::wireguard_supported_kinds();
     let mut per_security = serde_json::Map::new();
     for security in [SecurityKind::None, SecurityKind::Tls, SecurityKind::Reality] {
-        per_security.insert(security.as_db_str().to_owned(), serde_json::json!(wg));
+        per_security.insert(security.as_db_str().to_owned(), here(wg.clone()));
     }
     out.insert(
         "wireguard".to_owned(),

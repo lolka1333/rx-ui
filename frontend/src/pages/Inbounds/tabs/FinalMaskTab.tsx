@@ -1,7 +1,9 @@
 //! FinalMask tab — wire-level last-stage obfuscation that wraps socket
-//! bytes after TLS / Reality completes. v2 covers three variants:
+//! bytes after TLS / Reality completes. Among the variants:
 //!   * `sudoku`   — TCP + UDP, password-protected lookup + ASCII
 //!                  entropy + variable padding
+//!   * `tsudoku`  — TCP + UDP, UUID-keyed; the one cores since v26.12.31
+//!                  have in its place
 //!   * `fragment` — TCP-only, random-sized chunks with delays
 //!   * `noise`    — UDP-only, prepended random bytes per datagram
 //!
@@ -12,10 +14,21 @@
 //! bootstrap clients automatically; old client builds that don't
 //! understand `fm=` will fail to connect — that's intentional.
 
-import { useMemo, useState, type Key } from 'react';
-import { App, Alert, Button, Form, Input, InputNumber, Select, Switch, Typography } from 'antd';
+import { useEffect, useMemo, useState, type Key } from 'react';
+import {
+  App,
+  Alert,
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+  Tooltip,
+  Typography,
+} from 'antd';
 import type { FormListFieldData } from 'antd';
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
@@ -25,12 +38,16 @@ import {
   type FinalMaskTransport,
 } from '@/api/finalmaskSupport';
 import type { XmcProfile } from '@/api/types';
-import { InputField, RangePair, Section, SelectField, SideBySide } from '../widgets';
+import { uuid } from '@/lib/id';
+import { InputField, RangePair, Section, SelectField, SideBySide, SwitchField } from '../widgets';
 import type { FormValues, SudokuAscii } from '../form/types';
 
 /** Sudoku padding is `uint32` on the proto but xray rejects values above
  *  255 — same range the upstream docs document. */
 const SUDOKU_PADDING_MAX = 255;
+
+/** The two spellings xray's conf parser takes a Tsudoku password in. */
+const UUID_RE = /^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
 
 /** xray encrypts `verifyToken + password` under a 1024-bit RSA key with
  *  PKCS#1 v1.5 padding: 128 bytes of block, 11 of padding, 4 of token. */
@@ -56,8 +73,9 @@ export function FinalMaskTab({
 }: {
   transport: FinalMaskTransport;
   security: string;
-  /** Which end the form configures. Every mask but XICMP reads the same on
-   *  both; XICMP has a server-only allowlist an outbound has no use for. */
+  /** Which end the form configures. The masks read the same on both but for
+   *  two: XICMP has a server-only allowlist an outbound has no use for, and a
+   *  Tsudoku password is minted on the server and only copied on the client. */
   side?: 'inbound' | 'outbound';
 }) {
   const { t } = useTranslation();
@@ -96,6 +114,7 @@ export function FinalMaskTab({
       </Form.Item>
 
       {kind === 'sudoku' && <SudokuFields />}
+      {kind === 'tsudoku' && <TsudokuFields side={side} />}
       {kind === 'fragment' && <FragmentFields />}
       {kind === 'noise' && <NoiseFields />}
       {kind === 'salamander' && <SalamanderFields />}
@@ -494,6 +513,79 @@ function SudokuFields() {
           <InputNumber min={0} max={SUDOKU_PADDING_MAX} />
         </Form.Item>
       </SideBySide>
+    </Section>
+  );
+}
+
+function TsudokuFields({ side }: { side: 'inbound' | 'outbound' }) {
+  const { t } = useTranslation();
+  const form = Form.useFormInstance<FormValues>();
+  const mint = side === 'inbound';
+  // The password has to be a UUID, so an empty field is nothing anyone would
+  // fill in by hand. An outbound repeats the server's and must not invent one.
+  useEffect(() => {
+    if (mint && !form.getFieldValue('finalmask_tsudoku_password')) {
+      form.setFieldValue('finalmask_tsudoku_password', uuid());
+    }
+  }, [mint, form]);
+
+  return (
+    <Section itemKey="finalmask-tsudoku" labelKey="inbounds.finalmaskTsudokuSection">
+      <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 12 }}>
+        {t('inbounds.finalmaskTsudokuHint')}
+      </Typography.Paragraph>
+      <Form.Item
+        name="finalmask_tsudoku_password"
+        label={t('inbounds.finalmaskTsudokuPassword')}
+        tooltip={t('inbounds.finalmaskTsudokuPasswordTooltip')}
+        rules={[
+          {
+            validator: (_, v: string | undefined) =>
+              UUID_RE.test((v ?? '').trim())
+                ? Promise.resolve()
+                : Promise.reject(new Error(t('inbounds.finalmaskTsudokuPasswordInvalid'))),
+          },
+        ]}
+        style={{ marginBottom: 12 }}
+      >
+        <Input
+          style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+          autoComplete="off"
+          spellCheck={false}
+          suffix={
+            mint ? (
+              <Tooltip title={t('inbounds.finalmaskTsudokuRegenerate')}>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ReloadOutlined />}
+                  aria-label={t('inbounds.finalmaskTsudokuRegenerate')}
+                  onClick={() => {
+                    form.setFieldValue('finalmask_tsudoku_password', uuid());
+                    void form.validateFields(['finalmask_tsudoku_password']);
+                  }}
+                  style={{ marginInlineEnd: -4 }}
+                />
+              </Tooltip>
+            ) : undefined
+          }
+        />
+      </Form.Item>
+      <Form.Item
+        name="finalmask_tsudoku_padding_rate"
+        label={t('inbounds.finalmaskTsudokuPaddingRate')}
+        tooltip={t('inbounds.finalmaskTsudokuPaddingRateTooltip')}
+        style={{ marginBottom: 12 }}
+      >
+        <InputNumber min={0} max={1} step={0.05} placeholder="0" />
+      </Form.Item>
+      <SwitchField
+        name="finalmask_tsudoku_low_entropy"
+        labelKey="inbounds.finalmaskTsudokuLowEntropy"
+        tooltipKey="inbounds.finalmaskTsudokuLowEntropyTooltip"
+        last
+      />
     </Section>
   );
 }

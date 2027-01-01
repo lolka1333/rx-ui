@@ -218,6 +218,9 @@ export type FinalMaskFormFields = Pick<
   | 'finalmask_sudoku_custom_tables'
   | 'finalmask_sudoku_padding_min'
   | 'finalmask_sudoku_padding_max'
+  | 'finalmask_tsudoku_password'
+  | 'finalmask_tsudoku_padding_rate'
+  | 'finalmask_tsudoku_low_entropy'
   | 'finalmask_fragment_packets_mode'
   | 'finalmask_fragment_packets_from'
   | 'finalmask_fragment_packets_to'
@@ -258,6 +261,11 @@ export function hydrateFinalMask(target: FinalMaskFormFields, fm: FinalMask): vo
         : [];
     target.finalmask_sudoku_padding_min = fm.padding_min;
     target.finalmask_sudoku_padding_max = fm.padding_max;
+  } else if (fm.kind === 'tsudoku') {
+    target.finalmask_kind = 'tsudoku';
+    target.finalmask_tsudoku_password = fm.password;
+    target.finalmask_tsudoku_padding_rate = fm.padding_rate;
+    target.finalmask_tsudoku_low_entropy = fm.low_entropy;
   } else if (fm.kind === 'fragment') {
     target.finalmask_kind = 'fragment';
     // Recover the UI mode from the (from,to) pair xray stores: (0,1) is the
@@ -646,6 +654,13 @@ export function buildFinalMask(v: FormValues): FinalMask {
         custom_tables: v.finalmask_sudoku_custom_tables
           .map((t) => t.trim().toLowerCase().replace(/\s+/g, ''))
           .filter((t) => t !== ''),
+      };
+    case 'tsudoku':
+      return {
+        kind: 'tsudoku',
+        password: v.finalmask_tsudoku_password.trim(),
+        padding_rate: v.finalmask_tsudoku_padding_rate ?? 0,
+        low_entropy: v.finalmask_tsudoku_low_entropy,
       };
     case 'fragment': {
       // Mode → the (from,to) pair xray's conf parser understands:

@@ -1,6 +1,7 @@
 use crate::{
     logs::{LogBuffer, LogEntry},
     models::XrayStatus,
+    transports::finalmask::{FinalMask, core_has_kind},
 };
 use chrono::{DateTime, Utc};
 use std::{path::PathBuf, process::Stdio, sync::Arc, time::Duration};
@@ -59,6 +60,30 @@ fn parse_xray_version(tag: &str) -> Option<(u32, u32, u32)> {
 /// than staying quiet.
 pub fn version_too_old(tag: &str) -> bool {
     parse_xray_version(tag).is_some_and(|v| v < MIN_XRAY_VERSION)
+}
+
+/// Whether this core has the mask. A version that is not three numbers is a
+/// hand-built core and the operator's business, as in [`version_too_old`].
+pub fn version_has_mask(tag: &str, kind: &str) -> bool {
+    parse_xray_version(tag).is_none_or(|v| core_has_kind(v, kind))
+}
+
+/// `Err` with a message for the operator when this core would crash on the
+/// mask — see [`core_has_kind`]. A mask that is not active is never sent.
+fn check_mask_for(tag: &str, mask: &FinalMask) -> Result<(), String> {
+    let kind = mask.kind();
+    if !mask.is_active() || version_has_mask(tag, kind) {
+        return Ok(());
+    }
+    let instead = match kind {
+        "sudoku" => " ('tsudoku' replaced it)",
+        "tsudoku" => " (it needs v26.12.31 or newer)",
+        _ => "",
+    };
+    Err(format!(
+        "xray {} has no '{kind}' FinalMask{instead} and would crash on it, so the panel does not send it",
+        tag.trim(),
+    ))
 }
 
 #[derive(Clone)]
@@ -275,6 +300,18 @@ impl XrayController {
         let version = self.read_version().await.ok()?;
         self.state.write().await.version = Some((stamp, version.clone()));
         Some(version)
+    }
+
+    /// Must pass before a handler carrying `mask` goes to the core: it crashes
+    /// on a mask it does not have instead of refusing it.
+    pub async fn check_mask(&self, mask: &FinalMask) -> Result<(), String> {
+        // Asked first so that the common case costs nothing.
+        if !mask.is_active() {
+            return Ok(());
+        }
+        self.version()
+            .await
+            .map_or(Ok(()), |tag| check_mask_for(&tag, mask))
     }
 
     pub async fn read_version(&self) -> anyhow::Result<String> {
@@ -511,7 +548,10 @@ fn strip_xray_timestamp(line: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_xray_line, strip_xray_timestamp, version_too_old};
+    use super::{
+        check_mask_for, parse_xray_line, strip_xray_timestamp, version_has_mask, version_too_old,
+    };
+    use crate::transports::finalmask::{FinalMask, SudokuParams, TsudokuParams};
 
     /// The comparison is on numbers, not on the string: "26.11.9" is newer than
     /// "26.9.9" and sorts before it alphabetically.
@@ -552,6 +592,40 @@ mod tests {
         for odd in ["", "v", "custom", "v26", "v26.9", "vX.Y.Z", "26.9.8-dev"] {
             assert!(!version_too_old(odd), "{odd} should not be flagged");
         }
+    }
+
+    /// The core does not refuse a mask it does not have, it dies on it, and it
+    /// does so in both directions across v26.12.31.
+    #[test]
+    fn a_mask_the_core_does_not_have_is_held_back() {
+        let sudoku = FinalMask::Sudoku(SudokuParams {
+            password: "pw".to_owned(),
+            ..SudokuParams::default()
+        });
+        let tsudoku = FinalMask::Tsudoku(TsudokuParams {
+            password: "069a79f4-44e9-4726-a5be-fca90e38aaf5".to_owned(),
+            ..TsudokuParams::default()
+        });
+        for old in ["v26.11.9", "v26.12.22", "v26.12.30"] {
+            assert!(check_mask_for(old, &sudoku).is_ok(), "{old} has sudoku");
+            assert!(
+                check_mask_for(old, &tsudoku).is_err(),
+                "{old} has no tsudoku"
+            );
+        }
+        for new in ["v26.12.31", "v27.1.1"] {
+            assert!(check_mask_for(new, &sudoku).is_err(), "{new} has no sudoku");
+            assert!(check_mask_for(new, &tsudoku).is_ok(), "{new} has tsudoku");
+        }
+        // The rest did not change hands.
+        for kind in ["none", "fragment", "noise", "salamander", "xmc", "xicmp"] {
+            assert!(version_has_mask("v26.11.9", kind) && version_has_mask("v26.12.31", kind));
+        }
+        // Without a password the mask is never built, so there is nothing to
+        // hold back; and a hand-built core is not second-guessed.
+        let blank = FinalMask::Sudoku(SudokuParams::default());
+        assert!(check_mask_for("v26.12.31", &blank).is_ok());
+        assert!(check_mask_for("custom", &sudoku).is_ok());
     }
 
     #[test]

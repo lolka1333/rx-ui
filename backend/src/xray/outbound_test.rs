@@ -45,7 +45,7 @@ pub struct OutboundTestResult {
 }
 
 impl OutboundTestResult {
-    fn fail(msg: impl Into<String>) -> Self {
+    pub fn fail(msg: impl Into<String>) -> Self {
         Self {
             ok: false,
             latency_ms: None,

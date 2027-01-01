@@ -384,8 +384,8 @@ pub fn build_vless_share_link(
 /// {"tcp":[{"type":"sudoku","settings":{...}}],"udp":[{"type":"sudoku","settings":{...}}]}
 /// ```
 ///
-/// Per-variant scope: Sudoku populates both slots, Fragment only `tcp`,
-/// Noise only `udp`. Empty arrays for the off-side keep the JSON shape
+/// Per-variant scope: Sudoku and Tsudoku populate both slots, Fragment only
+/// `tcp`, Noise only `udp`. Empty arrays for the off-side keep the JSON shape
 /// stable so clients don't have to handle missing keys. Inactive masks
 /// return `None` and the caller skips the param.
 fn finalmask_share_link_param(fm: &FinalMask, host: &str) -> Option<(String, String)> {
@@ -413,6 +413,14 @@ fn finalmask_share_link_json(fm: &FinalMask, host: &str) -> Option<serde_json::V
             "paddingMin":   p.padding_min.unwrap_or(0),
             "paddingMax":   p.padding_max.unwrap_or(0),
             "customTables": p.custom_tables,
+        }),
+        // Spelled out in the canonical form whatever the operator typed: the
+        // client parses the string itself, and clients other than xray may be
+        // pickier about what a UUID looks like.
+        FinalMask::Tsudoku(p) => serde_json::json!({
+            "password":    p.uuid().map_or_default(|u| u.hyphenated().to_string()),
+            "paddingRate": p.padding_rate,
+            "lowEntropy":  p.low_entropy,
         }),
         // Conf-shape required by xray's `infra/conf` FragmentMask (v26.6.22
         // #6334): `packets` is a string ("tlshello" | "" | "from-to");
@@ -512,14 +520,16 @@ fn finalmask_share_link_json(fm: &FinalMask, host: &str) -> Option<serde_json::V
         }),
     };
     let layer = serde_json::json!({ "type": fm.kind(), "settings": settings });
-    // Sudoku applies to both sockets; Fragment is TCP-only; Noise and XICMP
-    // are UDP-only.
+    // Sudoku and Tsudoku apply to both sockets; Fragment is TCP-only; Noise and
+    // XICMP are UDP-only.
     // Empty arrays for the other side keep the JSON shape stable so the
     // client-side parser doesn't choke on a missing key.
     let body = match fm {
         // `serde_json::json!` borrows the value, so the same `layer` reaches
         // both slots without a clone.
-        FinalMask::Sudoku(_) => serde_json::json!({ "tcp": [layer], "udp": [layer] }),
+        FinalMask::Sudoku(_) | FinalMask::Tsudoku(_) => {
+            serde_json::json!({ "tcp": [layer], "udp": [layer] })
+        }
         // Fragment is client-only but still TCP; XMC is TCP on both sides.
         // From the share-link's point of view they look the same — it only
         // ever describes the client half.
@@ -1884,7 +1894,7 @@ mod tests {
     // mysterious handshake mismatches.
 
     use crate::transports::finalmask::{
-        FinalMask, FragmentParams, NoiseItem, NoiseParams, SudokuParams,
+        FinalMask, FragmentParams, NoiseItem, NoiseParams, SudokuParams, TsudokuParams,
     };
 
     /// Pull the `fm=` parameter out of a share-link, URL-decode, and
@@ -2116,6 +2126,32 @@ mod tests {
         assert_eq!(v["udp"][0]["type"], "sudoku");
         assert_eq!(v["tcp"][0]["settings"]["password"], "secret");
         assert_eq!(v["udp"][0]["settings"]["password"], "secret");
+    }
+
+    /// The client reads this with xray's own conf parser, which takes the
+    /// password as a UUID and spells its keys in camelCase.
+    #[test]
+    fn fm_tsudoku_emits_both_sides_in_conf_spelling() {
+        let mut inb = inbound(
+            TransportConfig::Tcp(TcpTransport {}),
+            SecurityConfig::None(NoneSecurity {}),
+        );
+        inb.finalmask = FinalMask::Tsudoku(TsudokuParams {
+            password: " 069A79F444E94726A5BEFCA90E38AAF5 ".into(),
+            padding_rate: 0.25,
+            low_entropy: true,
+        });
+        let link = build_vless_share_link(&inb, &base_client(), "1.2.3.4").unwrap();
+        let v = extract_fm(&link);
+        let layer = serde_json::json!({
+            "type": "tsudoku",
+            "settings": {
+                "password": "069a79f4-44e9-4726-a5be-fca90e38aaf5",
+                "paddingRate": 0.25,
+                "lowEntropy": true,
+            },
+        });
+        assert_eq!(v, serde_json::json!({ "tcp": [layer], "udp": [layer] }));
     }
 
     #[test]

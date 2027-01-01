@@ -22,6 +22,8 @@ use crate::xray::proto::xray::common::serial::TypedMessage;
 /// type at handshake time):
 ///   * `Sudoku`   — both TCP and UDP. Same Config goes into both
 ///     `tcpmasks` and `udpmasks`.
+///   * `Tsudoku`  — both, the same way. The two never meet in one core; see
+///     [`core_has_kind`].
 ///   * `Fragment` — TCP, but CLIENT-ONLY. It's asymmetric (the client
 ///     fragments its own `ClientHello`; the server just reassembles over
 ///     TCP), so the orchestrator deliberately does NOT add it to the
@@ -47,6 +49,11 @@ pub enum FinalMask {
     /// Derives a lookup table from `password` and obfuscates payload
     /// with optional ASCII-entropy preference + variable padding.
     Sudoku(SudokuParams),
+    /// Tsudoku finalmask (`xray.transport.internet.finalmask.tsudoku`), which
+    /// replaced sudoku in xray v26.12.31 and does not talk to it. Keyed by a
+    /// UUID; the opening bytes go out as printable ASCII, the rest under tables
+    /// that differ per connection and direction.
+    Tsudoku(TsudokuParams),
     /// Fragment finalmask (`xray.transport.internet.finalmask.fragment`).
     /// Splits TCP payloads into random-sized chunks with small inter-
     /// chunk delays — defeats simple SNI-watching DPI that needs the
@@ -159,6 +166,52 @@ pub struct SudokuParams {
     pub padding_max: Option<u32>,
     /// Optional list of additional lookup tables (advanced).
     pub custom_tables: Vec<String>,
+}
+
+/// Tsudoku finalmask knobs (xray-core v26.12.31).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[serde(default)]
+#[ts(export, export_to = "../../frontend/src/api/types/finalmask.ts")]
+pub struct TsudokuParams {
+    /// Shared secret, and it must be a UUID: its 16 bytes ARE the key.
+    pub password: String,
+    /// Padding symbols per data symbol, 0 to 1. Traffic grows to about
+    /// 1.25 × (1 + rate) of what it was.
+    pub padding_rate: f64,
+    /// The layout with fewer set bits per byte instead of the dense one.
+    pub low_entropy: bool,
+}
+
+impl TsudokuParams {
+    /// The key, or `None` when the password is not a UUID. Read the way xray's
+    /// own conf parser reads it (`google/uuid`), because that is what parses
+    /// the same string out of a share link on the client.
+    pub fn uuid(&self) -> Option<uuid::Uuid> {
+        uuid::Uuid::parse_str(self.password.trim()).ok()
+    }
+
+    /// `Tsudoku.Build` in `infra/conf/transport_finalmask.go`, which a config
+    /// pushed over gRPC never passes through.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.uuid().is_none() {
+            return Err("tsudoku: the password must be a UUID".to_owned());
+        }
+        if !(0.0..=1.0).contains(&self.padding_rate) {
+            return Err("tsudoku: the padding rate must be between 0 and 1".to_owned());
+        }
+        Ok(())
+    }
+
+    fn proto_bytes(&self) -> Vec<u8> {
+        use crate::xray::proto::xray::transport::internet::finalmask::tsudoku::Config;
+        use prost::Message as _;
+        let config = Config {
+            key: self.uuid().map_or_default(|u| u.as_bytes().to_vec()),
+            padding_rate: self.padding_rate,
+            low_entropy: self.low_entropy,
+        };
+        config.encode_to_vec()
+    }
 }
 
 /// Fragment finalmask knobs (xray-core v26.6.22 #6334). `lengths`/`delays`
@@ -613,6 +666,7 @@ impl FinalMask {
         match self {
             Self::None => "none",
             Self::Sudoku(_) => "sudoku",
+            Self::Tsudoku(_) => "tsudoku",
             Self::Fragment(_) => "fragment",
             Self::Noise(_) => "noise",
             Self::Salamander(_) => "salamander",
@@ -644,6 +698,8 @@ impl FinalMask {
         match self {
             Self::None => false,
             Self::Sudoku(p) => !p.password.trim().is_empty(),
+            // Without a key the core refuses every connection.
+            Self::Tsudoku(p) => p.uuid().is_some(),
             // Fragment is active once a positive chunk length is configured;
             // a packets-only form has no chunk size to split to and xray
             // rejects a zero final length anyway.
@@ -675,7 +731,7 @@ impl FinalMask {
     /// `api::inbounds` needs exactly that.
     pub const fn scope(&self) -> FinalMaskScope {
         match self {
-            Self::Sudoku(_) => FinalMaskScope::Both,
+            Self::Sudoku(_) | Self::Tsudoku(_) => FinalMaskScope::Both,
             Self::Fragment(_) => FinalMaskScope::TcpClientOnly,
             Self::Xmc(_) => FinalMaskScope::Tcp,
             // `None` has no socket to wrap; the value is never read for it
@@ -712,6 +768,7 @@ impl FinalMask {
                 };
                 proto.encode_to_vec()
             }
+            Self::Tsudoku(p) => p.proto_bytes(),
             Self::Fragment(p) => {
                 let proto = fm::fragment::Config {
                     packets_from: p.packets_from.unwrap_or(0),
@@ -822,7 +879,8 @@ impl FinalMask {
     /// Resolve into the `(tcpmasks, udpmasks)` pair a `StreamConfig` carries.
     /// `client_side` flips the asymmetric Fragment scope:
     ///
-    /// * Sudoku (Both) is symmetric — fills both slots either way.
+    /// * Sudoku and Tsudoku (Both) are symmetric — they fill both slots
+    ///   either way.
     /// * Noise (Udp) → the UDP slot.
     /// * XICMP (Udp) → the UDP slot, built from the list for this end.
     /// * Fragment (`TcpClientOnly`) → the TCP slot ON THE CLIENT (the dialer
@@ -898,11 +956,12 @@ impl XmcParams {
 /// every combination and four of them quietly do nothing.
 ///
 /// Registries (`infra/conf/transport_finalmask.go`):
-///   TCP — header-custom, fragment, sudoku, xmc
-///   UDP — header-custom, mkcp-legacy, noise, salamander, sudoku, xdns,
-///         xicmp, realm
-/// Of those the panel exposes sudoku, fragment, noise, salamander, xmc and
-/// xicmp.
+///   TCP — header-custom, fragment, sudoku / tsudoku, xmc
+///   UDP — header-custom, mkcp-legacy, noise, salamander, sudoku / tsudoku,
+///         xdns, xicmp, realm
+/// Of those the panel exposes sudoku, tsudoku, fragment, noise, salamander, xmc
+/// and xicmp. Which of the two sudokus exists is up to the core's version, not
+/// to this table: see [`core_has_kind`].
 ///
 /// XHTTP is listed as TCP here. It can run over HTTP/3, where it takes the UDP
 /// path instead, but that needs ALPN pinned to exactly `h3`; the API rejects
@@ -928,6 +987,25 @@ pub fn wireguard_supported_kinds() -> Vec<&'static str> {
     vec!["noise"]
 }
 
+/// The core that dropped `sudoku` and brought `tsudoku` in its place. The two
+/// are different wire formats, so nothing can be translated on the way.
+const TSUDOKU_SINCE: (u32, u32, u32) = (26, 12, 31);
+
+/// Whether a core of this version has the mask compiled in.
+///
+/// Worth asking before every push, because the core does not refuse a mask it
+/// does not know: it resolves the type with `common.Must2` while building the
+/// stream config, so `AddInbound` / `AddOutbound` takes the whole process down
+/// — `panic: proto: not found` — along with every inbound already running.
+/// That holds both ways: sudoku sent to a new core, tsudoku to an old one.
+pub fn core_has_kind(version: (u32, u32, u32), kind: &str) -> bool {
+    match kind {
+        "sudoku" => version < TSUDOKU_SINCE,
+        "tsudoku" => version >= TSUDOKU_SINCE,
+        _ => true,
+    }
+}
+
 pub fn supported_kinds(
     transport: crate::transports::TransportKind,
     security: crate::security::SecurityKind,
@@ -938,10 +1016,10 @@ pub fn supported_kinds(
     let mut kinds: Vec<&'static str> = match transport {
         // TCP-family transports: the TCP registry, minus nothing.
         TransportKind::Tcp | TransportKind::Ws | TransportKind::Xhttp => {
-            vec!["sudoku", "fragment", "xmc"]
+            vec!["sudoku", "tsudoku", "fragment", "xmc"]
         }
         // Hysteria is QUIC: only the UDP registry is ever consulted.
-        TransportKind::Hysteria => vec!["sudoku", "noise", "salamander", "xicmp"],
+        TransportKind::Hysteria => vec!["sudoku", "tsudoku", "noise", "salamander", "xicmp"],
     };
 
     // Reality type-asserts its underlying conn to `CloseWriteConn` without
@@ -949,8 +1027,8 @@ pub fn supported_kinds(
     // server-side and lacks `CloseWrite` panics the accept goroutine and kills
     // the process. Measured, not deduced: reality + XMC died on the first
     // connection; reality + sudoku survived repeated ones, because
-    // `sudoku.wrappedConn` implements the method. Fragment never runs
-    // server-side, so it never meets Reality at all.
+    // `sudoku.wrappedConn` implements the method, and so does tsudoku's conn.
+    // Fragment never runs server-side, so it never meets Reality at all.
     if security == SecurityKind::Reality {
         kinds.retain(|k| *k != "xmc");
     }
@@ -1114,10 +1192,12 @@ mod tests {
             rsa_public_key: "AA==".to_owned(),
         });
         let xicmp = FinalMask::Xicmp(XicmpParams::default());
+        let tsudoku = tsudoku_fixture();
 
         // (mask, scope, server-side (tcp, udp), client-side (tcp, udp))
         let table = [
             (&sudoku, FinalMaskScope::Both, (1, 1), (1, 1)),
+            (&tsudoku, FinalMaskScope::Both, (1, 1), (1, 1)),
             (&fragment, FinalMaskScope::TcpClientOnly, (0, 0), (1, 0)),
             (&noise, FinalMaskScope::Udp, (0, 1), (0, 1)),
             (&salamander, FinalMaskScope::Udp, (0, 1), (0, 1)),
@@ -1137,6 +1217,61 @@ mod tests {
         // No mask at all fills neither slot, whatever `scope()` reports for it.
         assert_eq!(FinalMask::None.masks(false), (Vec::new(), Vec::new()));
         assert_eq!(FinalMask::None.masks(true), (Vec::new(), Vec::new()));
+    }
+
+    fn tsudoku_fixture() -> FinalMask {
+        FinalMask::Tsudoku(TsudokuParams {
+            password: "069a79f4-44e9-4726-a5be-fca90e38aaf5".to_owned(),
+            padding_rate: 0.2,
+            low_entropy: true,
+        })
+    }
+
+    /// The key is the UUID's 16 bytes, not its text: both would be accepted by
+    /// the core, and only one matches what the client derives from the link.
+    #[test]
+    fn tsudoku_key_is_the_uuid_itself() {
+        let (msg, _) = tsudoku_fixture()
+            .to_typed_message(false)
+            .expect("tsudoku is active");
+        assert_eq!(
+            msg.r#type,
+            "xray.transport.internet.finalmask.tsudoku.Config"
+        );
+        let cfg = fm::tsudoku::Config::decode(msg.value.as_slice()).expect("decodes");
+        assert_eq!(
+            cfg.key,
+            [
+                0x06, 0x9a, 0x79, 0xf4, 0x44, 0xe9, 0x47, 0x26, 0xa5, 0xbe, 0xfc, 0xa9, 0x0e, 0x38,
+                0xaa, 0xf5
+            ]
+        );
+        assert!((cfg.padding_rate - 0.2).abs() < f64::EPSILON);
+        assert!(cfg.low_entropy);
+    }
+
+    /// The same two rules xray's conf parser has. The gRPC push skips it, so
+    /// without them a link would be handed out that no client can load.
+    #[test]
+    fn tsudoku_refuses_what_a_client_could_not_load() {
+        let with = |password: &str, padding_rate: f64| {
+            TsudokuParams {
+                password: password.to_owned(),
+                padding_rate,
+                low_entropy: false,
+            }
+            .validate()
+        };
+        let id = "069a79f4-44e9-4726-a5be-fca90e38aaf5";
+        for rate in [0.0, 0.2, 1.0] {
+            assert!(with(id, rate).is_ok(), "{rate}");
+        }
+        for rate in [-0.1, 1.01, f64::NAN, f64::INFINITY] {
+            assert!(with(id, rate).is_err(), "{rate}");
+        }
+        for bad in ["", "   ", "secret", "069a79f4-44e9-4726-a5be-fca90e38aaf"] {
+            assert!(with(bad, 0.2).is_err(), "{bad:?}");
+        }
     }
 
     fn xicmp_fixture() -> FinalMask {

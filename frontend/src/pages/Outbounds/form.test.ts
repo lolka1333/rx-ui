@@ -32,7 +32,7 @@ const CHOICES: Partial<Record<keyof OutboundFormValues, readonly unknown[]>> = {
   hy_bbr_profile: ['', 'conservative', 'aggressive'],
   hy_hop_remote: ['off', 'per_connection', 'interval'],
   xhttp_mode: ['auto', 'packet-up', 'stream-up', 'stream-one'],
-  finalmask_kind: ['none', 'sudoku', 'fragment', 'noise', 'salamander', 'xmc', 'xicmp'],
+  finalmask_kind: ['none', 'sudoku', 'tsudoku', 'fragment', 'noise', 'salamander', 'xmc', 'xicmp'],
   finalmask_sudoku_ascii: ['', 'prefer_entropy', 'prefer_ascii'],
   finalmask_fragment_packets_mode: ['tlshello', 'all', 'range'],
 };
@@ -98,6 +98,7 @@ const SHAPES: Record<string, Partial<OutboundFormValues>> = {
   'masque h3': { protocol_kind: 'masque', security: 'none' },
   'masque h2': { protocol_kind: 'masque', security: 'none', ms_http2: true },
   'sudoku mask': { finalmask_kind: 'sudoku' },
+  'tsudoku mask': { finalmask_kind: 'tsudoku' },
   'fragment mask range': {
     finalmask_kind: 'fragment',
     finalmask_fragment_packets_mode: 'range',

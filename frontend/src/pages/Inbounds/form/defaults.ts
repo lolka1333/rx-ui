@@ -169,6 +169,10 @@ export const DEFAULTS: FormValues = {
   finalmask_sudoku_custom_tables: [],
   finalmask_sudoku_padding_min: null,
   finalmask_sudoku_padding_max: null,
+  // The password is minted when the mask is picked: every inbound needs its own.
+  finalmask_tsudoku_password: '',
+  finalmask_tsudoku_padding_rate: 0.2,
+  finalmask_tsudoku_low_entropy: false,
   // Fragment / noise sub-fields pre-filled with safe-default ranges
   // (length 100..200 is the documented xray sensible-default; rand 5..10
   // bytes for noise is enough to break common QUIC-fingerprint rules).

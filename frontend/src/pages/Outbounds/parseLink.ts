@@ -377,6 +377,13 @@ function applyFinalMask(out: Partial<OutboundFormValues>, fmRaw: string): void {
   } else if (item.type === 'sudoku') {
     out.finalmask_kind = 'sudoku';
     out.finalmask_sudoku_password = str('password');
+  } else if (item.type === 'tsudoku') {
+    out.finalmask_kind = 'tsudoku';
+    out.finalmask_tsudoku_password = str('password');
+    // Absent means 0 to the core, not this form's default; but the rate is
+    // each sender's own business, so nothing breaks either way.
+    out.finalmask_tsudoku_padding_rate = typeof st.paddingRate === 'number' ? st.paddingRate : 0;
+    out.finalmask_tsudoku_low_entropy = st.lowEntropy === true;
   } else if (item.type === 'noise') {
     out.finalmask_kind = 'noise';
     // Settings shape is `{reset, noise:[Item]}`; each item carries EITHER a

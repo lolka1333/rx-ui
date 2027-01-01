@@ -180,6 +180,21 @@ describe('vless links', () => {
     );
     expect(sudoku).toMatchObject({ finalmask_kind: 'sudoku', finalmask_sudoku_password: 'pw' });
 
+    const uuid = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
+    const tsudoku = { type: 'tsudoku', settings: { password: uuid, paddingRate: 0.4, lowEntropy: true } };
+    expect(parseOutboundLink(vless({ fm: fm({ tcp: [tsudoku], udp: [tsudoku] }) }))).toMatchObject({
+      finalmask_kind: 'tsudoku',
+      finalmask_tsudoku_password: uuid,
+      finalmask_tsudoku_padding_rate: 0.4,
+      finalmask_tsudoku_low_entropy: true,
+    });
+    // What xray reads out of a link that leaves them unsaid.
+    expect(
+      parseOutboundLink(
+        vless({ fm: fm({ tcp: [{ type: 'tsudoku', settings: { password: uuid } }] }) }),
+      ),
+    ).toMatchObject({ finalmask_tsudoku_padding_rate: 0, finalmask_tsudoku_low_entropy: false });
+
     const xmc = parseOutboundLink(
       vless({
         fm: fm({

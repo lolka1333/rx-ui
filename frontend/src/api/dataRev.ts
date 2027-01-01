@@ -90,10 +90,9 @@ export function createRevTracker(): RevTracker {
 
 /**
  * Query keys a change through the API cannot touch, left alone when the data is
- * read again: GitHub's release list, the xray build's capabilities, the log.
+ * read again: GitHub's release list and the log.
  */
 export const UNTOUCHED_BY_WRITES: ReadonlySet<string> = new Set([
   'xray-releases',
-  'finalmask-support',
   'logs',
 ]);

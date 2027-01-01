@@ -615,6 +615,12 @@ pub(crate) async fn reconcile_inbounds_with_xray(state: &AppState) -> anyhow::Re
                 continue;
             }
         };
+        // Skipped before the remove below, so a handler the running core does
+        // have under this tag is left alone.
+        if let Err(e) = state.xray.check_mask(&inb.finalmask).await {
+            tracing::error!("inbound tag={tag} not started: {e}");
+            continue;
+        }
         // Pull enabled clients in a separate per-inbound query — keeps
         // the reconciliation join-free and lets a client-query failure
         // skip just one inbound instead of poisoning the whole reload.

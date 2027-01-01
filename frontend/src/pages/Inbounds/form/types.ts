@@ -264,6 +264,7 @@ export interface FormValues extends HopFormFields {
   // FinalMask — wire-level obfuscation wrapping socket bytes after the
   // TLS/Reality handshake. Variants:
   //   * sudoku   — TCP + UDP, password-derived lookup + entropy + padding
+  //   * tsudoku  — TCP + UDP, UUID-keyed; what replaced sudoku in v26.12.31
   //   * fragment — TCP-only, random-sized chunks with delays
   //   * noise    — UDP-only, prepended random bytes per datagram
   // Settings must match symmetrically on the client; the share-link's
@@ -275,6 +276,10 @@ export interface FormValues extends HopFormFields {
   finalmask_sudoku_custom_tables: string[];
   finalmask_sudoku_padding_min: number | null;
   finalmask_sudoku_padding_max: number | null;
+  // tsudoku — the password is a UUID, the rate runs from 0 to 1
+  finalmask_tsudoku_password: string;
+  finalmask_tsudoku_padding_rate: number | null;
+  finalmask_tsudoku_low_entropy: boolean;
   // fragment
   // UI-only discriminator that maps to the packets_from/to pair xray's conf
   // parser consumes (see infra/conf/transport_internet.go FragmentMask.Build):

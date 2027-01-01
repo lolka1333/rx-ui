@@ -97,6 +97,9 @@ pub mod xray {
                 pub mod sudoku {
                     tonic::include_proto!("xray.transport.internet.finalmask.sudoku");
                 }
+                pub mod tsudoku {
+                    tonic::include_proto!("xray.transport.internet.finalmask.tsudoku");
+                }
                 pub mod fragment {
                     tonic::include_proto!("xray.transport.internet.finalmask.fragment");
                 }

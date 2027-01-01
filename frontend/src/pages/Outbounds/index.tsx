@@ -40,6 +40,7 @@ import type {
   PanelSettings,
 } from '@/api/types';
 import { TRANSPORT_LABEL } from '@/pages/Inbounds/helpers';
+import { MaskMissingTag } from '@/components/MaskMissingTag';
 import { TrafficCell } from '@/components/TrafficCell';
 import { useNav } from '@/stores/nav';
 import { needsIpv4, type BuiltinOutboundTag } from '@/lib/builtinOutbounds';
@@ -396,6 +397,7 @@ function OutboundsOfServer() {
                           {r.ob.security.kind}
                         </Tag>
                       )}
+                      <MaskMissingTag kind={r.ob.finalmask.kind} node={scope.node} />
                     </Space>
                   ),
               },

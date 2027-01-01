@@ -208,6 +208,10 @@ fn validate_finalmask_security(security: &SecurityConfig, finalmask: &FinalMask)
         }
     }
 
+    if let FinalMask::Tsudoku(p) = finalmask {
+        p.validate().map_err(AppError::BadRequest)?;
+    }
+
     // xray's FragmentMask.Build rejects a final `lengths` entry whose min is
     // 0 ("last lengths entry min can't be 0"). An active Fragment mask whose
     // last length range starts at 0 ships a config the client's xray refuses,

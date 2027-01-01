@@ -15,6 +15,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { finalMaskSupportKey } from '@/api/finalmaskSupport';
 import { ApiScopeContext, scopeFor } from '@/api/scope';
 import { apiErrorMessage } from '@/api/errors';
 import { GeofilesPanel } from '@/components/GeofilesPanel';
@@ -194,6 +195,8 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
       const src = vars.repo || 'official';
       localStorage.setItem(installedSrcKey, src);
       setInstalledSrc(src);
+      // Another core, another set of masks.
+      void qc.invalidateQueries({ queryKey: finalMaskSupportKey(scopeFor(node ?? null)) });
       if (node) {
         void qc.invalidateQueries({ queryKey: ['nodes'] });
         message.success(t('nodes.xray.installed', { tag: vars.tag, name: node.name }));

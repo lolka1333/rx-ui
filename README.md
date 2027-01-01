@@ -27,7 +27,9 @@ Inbounds can wrap the post-handshake socket in an extra masking layer
 (`streamSettings.finalmask`), configured per-inbound in the FinalMask tab
 and shipped to clients automatically through the share-link `fm=` parameter:
 
-- **Sudoku** — password-keyed TCP/UDP payload obfuscation.
+- **Tsudoku** — UUID-keyed TCP/UDP payload obfuscation, on cores since
+  v26.12.31. Older cores have **Sudoku** in its place; the two do not
+  interoperate, and the panel offers whichever the installed core has.
 - **Fragment** — client-side TCP `ClientHello` fragmentation (anti-SNI-DPI).
 - **Noise** — an ordered list of UDP prefix items (for QUIC / Hysteria 2),
   each a literal hex prefix **or** a random-length range, with an optional

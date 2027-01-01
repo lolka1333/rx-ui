@@ -9,6 +9,8 @@
  * type at handshake time):
  *   * `Sudoku`   — both TCP and UDP. Same Config goes into both
  *     `tcpmasks` and `udpmasks`.
+ *   * `Tsudoku`  — both, the same way. The two never meet in one core; see
+ *     [`core_has_kind`].
  *   * `Fragment` — TCP, but CLIENT-ONLY. It's asymmetric (the client
  *     fragments its own `ClientHello`; the server just reassembles over
  *     TCP), so the orchestrator deliberately does NOT add it to the
@@ -23,7 +25,7 @@
  *     the server and "addresses to ping" on the client, so the params keep
  *     a list for each (see [`XicmpParams`]).
  */
-export type FinalMask = { "kind": "none" } | { "kind": "sudoku" } & SudokuParams | { "kind": "fragment" } & FragmentParams | { "kind": "noise" } & NoiseParams | { "kind": "salamander" } & SalamanderParams | { "kind": "xmc" } & XmcParams | { "kind": "xicmp" } & XicmpParams;
+export type FinalMask = { "kind": "none" } | { "kind": "sudoku" } & SudokuParams | { "kind": "tsudoku" } & TsudokuParams | { "kind": "fragment" } & FragmentParams | { "kind": "noise" } & NoiseParams | { "kind": "salamander" } & SalamanderParams | { "kind": "xmc" } & XmcParams | { "kind": "xicmp" } & XicmpParams;
 
 /**
  * Fragment finalmask knobs (xray-core v26.6.22 #6334). `lengths`/`delays`
@@ -140,6 +142,24 @@ padding_max: number | null,
  * Optional list of additional lookup tables (advanced).
  */
 custom_tables: Array<string>, };
+
+/**
+ * Tsudoku finalmask knobs (xray-core v26.12.31).
+ */
+export type TsudokuParams = { 
+/**
+ * Shared secret, and it must be a UUID: its 16 bytes ARE the key.
+ */
+password: string, 
+/**
+ * Padding symbols per data symbol, 0 to 1. Traffic grows to about
+ * 1.25 × (1 + rate) of what it was.
+ */
+padding_rate: number, 
+/**
+ * The layout with fewer set bits per byte instead of the dense one.
+ */
+low_entropy: boolean, };
 
 /**
  * XICMP finalmask knobs.

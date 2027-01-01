@@ -18,7 +18,7 @@ import { App } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from './client';
-import { useApiScope } from './scope';
+import { scopeFor, useApiScope, type ApiScope, type ScopeNode } from './scope';
 import type { FinalMask } from './types';
 
 /** Transport in the vocabulary the backend matrix is keyed by. */
@@ -35,6 +35,7 @@ type FinalMaskSupport = Record<string, Record<string, FinalMask['kind'][]>>;
 export const FINALMASK_LABEL_KEYS: Record<FinalMask['kind'], string> = {
   none: 'inbounds.finalmaskKindNone',
   sudoku: 'inbounds.finalmaskKindSudoku',
+  tsudoku: 'inbounds.finalmaskKindTsudoku',
   fragment: 'inbounds.finalmaskKindFragment',
   noise: 'inbounds.finalmaskKindNoise',
   salamander: 'inbounds.finalmaskKindSalamander',
@@ -42,17 +43,37 @@ export const FINALMASK_LABEL_KEYS: Record<FinalMask['kind'], string> = {
   xicmp: 'inbounds.finalmaskKindXicmp',
 };
 
-function useFinalMaskSupport() {
-  // Asked of the server the form edits for: a node runs its own build.
-  const scope = useApiScope();
+/** Where the matrix is cached; for whoever changes the core under it. */
+export const finalMaskSupportKey = (scope: ApiScope) => scope.key('finalmask-support');
+
+/** Asked of the server the mask is for: a node runs its own core. */
+function useFinalMaskSupport(scope: ApiScope, enabled = true) {
   return useQuery<FinalMaskSupport>({
-    queryKey: scope.key('finalmask-support'),
+    queryKey: finalMaskSupportKey(scope),
     queryFn: async () =>
       (await apiClient.get<FinalMaskSupport>(`${scope.base}/inbounds/finalmask-support`)).data,
-    // Derived from the xray build, not from anything the operator can change
-    // while the form is open.
+    // Derived from the installed core: read again only when that changes.
     staleTime: Infinity,
+    enabled,
   });
+}
+
+/** The core has no such mask at all, as opposed to not running it on one
+ *  transport: the panel leaves it out of every cell then. Unknown is "has it".
+ */
+function missingFromCore(support: FinalMaskSupport | undefined, kind: FinalMask['kind']): boolean {
+  if (!support || kind === 'none') return false;
+  return !Object.values(support).some((bySecurity) =>
+    Object.values(bySecurity).some((kinds) => kinds.includes(kind)),
+  );
+}
+
+/** Whether a stored mask is one the server's core does not have. The panel
+ *  keeps such an inbound or outbound out of the core, which would crash on it,
+ *  so the lists have to say why it is not running. */
+export function useMaskMissing(kind: FinalMask['kind'], node: ScopeNode | null): boolean {
+  const { data } = useFinalMaskSupport(scopeFor(node), kind !== 'none');
+  return missingFromCore(data, kind);
 }
 
 /** The kinds selectable for this combination. `none` is always in the list —
@@ -64,7 +85,7 @@ function useFinalMaskSupport() {
  *  than briefly showing too much. `pending` is surfaced so the caller can say
  *  so instead of guessing. */
 export function useAllowedFinalMasks(transport: string | undefined, security: string | undefined) {
-  const { data, isPending } = useFinalMaskSupport();
+  const { data, isPending } = useFinalMaskSupport(useApiScope());
   const allowed = useMemo<FinalMask['kind'][]>(() => {
     const kinds = transport && security ? data?.[transport]?.[security] : undefined;
     return kinds
@@ -76,6 +97,8 @@ export function useAllowedFinalMasks(transport: string | undefined, security: st
   return {
     allowed,
     isPending,
+    /** See `missingFromCore`. */
+    missing: (kind: FinalMask['kind']) => missingFromCore(data, kind),
     resolved: transport !== undefined && security !== undefined
       && data?.[transport]?.[security] !== undefined,
   };
@@ -106,15 +129,17 @@ export function useFinalMaskGuard(
 ) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const { allowed, resolved } = useAllowedFinalMasks(transport, security);
-  // Both callbacks are rebuilt every render at the call sites; parking them in
+  const { allowed, resolved, missing } = useAllowedFinalMasks(transport, security);
+  // The callbacks are rebuilt every render at the call sites; parking them in
   // refs keeps this effect keyed on the mask rule alone.
   const getKindRef = useRef(getKind);
   const resetRef = useRef(reset);
+  const missingRef = useRef(missing);
   useEffect(() => {
     getKindRef.current = getKind;
     resetRef.current = reset;
-  }, [getKind, reset]);
+    missingRef.current = missing;
+  }, [getKind, reset, missing]);
 
   useEffect(() => {
     // `transport`/`security` are undefined until the form's fields register.
@@ -127,6 +152,11 @@ export function useFinalMaskGuard(
     const kind = getKindRef.current();
     if (!kind || allowed.includes(kind)) return;
     resetRef.current();
-    message.warning(t('inbounds.finalmaskKindDropped', { kind }));
+    message.warning(
+      t(
+        missingRef.current(kind) ? 'inbounds.finalmaskKindNotInCore' : 'inbounds.finalmaskKindDropped',
+        { kind },
+      ),
+    );
   }, [resolved, allowed, message, t, transport, security]);
 }

@@ -45,7 +45,7 @@ const CHOICES: Partial<Record<keyof FormValues, readonly unknown[]>> = {
   quic_congestion: ['default', 'reno', 'bbr', 'brutal', 'force-brutal'],
   quic_bbr_profile: ['', 'conservative', 'aggressive'],
   hy_hop_remote: ['off', 'per_connection', 'interval'],
-  finalmask_kind: ['none', 'sudoku', 'fragment', 'noise', 'salamander', 'xmc', 'xicmp'],
+  finalmask_kind: ['none', 'sudoku', 'tsudoku', 'fragment', 'noise', 'salamander', 'xmc', 'xicmp'],
   finalmask_sudoku_ascii: ['', 'prefer_entropy', 'prefer_ascii'],
   finalmask_fragment_packets_mode: ['tlshello', 'all', 'range'],
   tls_min_version: ['', '1.2', '1.3'],
@@ -132,6 +132,7 @@ const SHAPES: Record<string, Partial<FormValues>> = {
   },
   wireguard: { protocol_kind: 'wireguard', security: 'none' },
   'sudoku mask': { finalmask_kind: 'sudoku' },
+  'tsudoku mask': { finalmask_kind: 'tsudoku' },
   'fragment mask tlshello': { finalmask_kind: 'fragment' },
   // The bounds are required in range mode (empty ones would mean another mode).
   'fragment mask range': {

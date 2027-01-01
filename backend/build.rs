@@ -73,7 +73,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // the inbound is bound to (or just one for TCP-only / UDP-only
         // variants like fragment / noise).
         //   * sudoku   — password-derived lookup + ASCII entropy + padding
-        //                (TCP and UDP)
+        //                (TCP and UDP). Gone from the core since v26.12.31
+        //   * tsudoku  — what replaced it there: UUID-keyed, TCP and UDP
         //   * fragment — TCP-side packet splitting for DPI-evasion
         //   * noise    — UDP-side prepended noise items for QUIC masking
         //   * salamander — UDP-side Hysteria 2 obfs (password-keyed); the
@@ -88,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         //                 fails on empty keys), only xray's own JSON parser
         //                 does — see `xray::xmc` for how we get the bytes.
         "proto/transport/internet/finalmask/sudoku/config.proto",
+        "proto/transport/internet/finalmask/tsudoku/config.proto",
         "proto/transport/internet/finalmask/fragment/config.proto",
         "proto/transport/internet/finalmask/noise/config.proto",
         "proto/transport/internet/finalmask/salamander/config.proto",

@@ -43,6 +43,7 @@ import { useClientsFilter } from '@/stores/clientsFilter';
 import { ALL_SERVERS, THIS_SERVER, useInboundsFilter } from '@/stores/inboundsFilter';
 import { useNav } from '@/stores/nav';
 import type { Client, Inbound, InboundTraffic, NodeView } from '@/api/types';
+import { MaskMissingTag } from '@/components/MaskMissingTag';
 import { TrafficCell } from '@/components/TrafficCell';
 import { fmtBytes } from '@/lib/format';
 import { InboundForm } from './InboundForm';
@@ -476,6 +477,7 @@ export function Inbounds() {
                 {vlessFlow(r) === 'xtls-rprx-vision' && (
                   <Tag color="purple">Vision</Tag>
                 )}
+                <MaskMissingTag kind={r.finalmask.kind} node={r.node ?? null} />
               </Space>
             ),
           },

@@ -222,6 +222,11 @@ async fn test(
         .into_iter()
         .find(|o| o.id == id)
         .ok_or(AppError::NotFound)?;
+    // The throwaway core would only crash on it, and the probe would report
+    // that as an unreachable API.
+    if let Err(e) = state.xray.check_mask(&ob.finalmask).await {
+        return Ok(Json(OutboundTestResult::fail(e)));
+    }
     // Probe the operator-configured URL (`xray_test_url`), not a hardcoded one,
     // so the exit test reflects the endpoint set in Settings.
     let test_url = crate::api::settings::load_panel_settings(&state.db)
@@ -277,11 +282,27 @@ async fn replace(
             .map_err(|e| AppError::Internal(e.context(format!("outbound '{}'", o.tag))))?;
     }
 
+    // A mask the core does not have would crash it. Choosing one now is an
+    // error; an outbound that already ran with it (the core was updated under
+    // it) only stays out of the push, or it would block every other save — the
+    // whole array is submitted each time.
+    let mut held_back = std::collections::HashSet::new();
+    for o in body.iter().filter(|o| o.enabled) {
+        if let Err(e) = state.xray.check_mask(&o.finalmask).await {
+            let was_running = previous.iter().any(|p| p.id == o.id && p.enabled);
+            if !was_running || mask_is_new(o, &previous) {
+                return Err(AppError::BadRequest(format!("outbound '{}': {e}", o.tag)));
+            }
+            tracing::error!("outbound {} not applied: {e}", o.tag);
+            held_back.insert(o.id.clone());
+        }
+    }
+
     // Build every enabled handler up front: a malformed config (bad reality
     // key, etc.) aborts here with a 400 before we touch the DB or xray.
     let handlers = body
         .iter()
-        .filter(|o| o.enabled)
+        .filter(|o| o.enabled && !held_back.contains(&o.id))
         .map(|o| {
             orchestrator::outbound_to_handler_config(o)
                 .map(|h| (o.tag.clone(), h))
@@ -358,6 +379,10 @@ pub async fn reconcile_outbounds_with_xray(state: &AppState) -> anyhow::Result<(
     let total = enabled.len();
     let mut pushed = 0usize;
     for ob in enabled {
+        if let Err(e) = state.xray.check_mask(&ob.finalmask).await {
+            tracing::error!("outbound {} not started: {e}", ob.tag);
+            continue;
+        }
         match orchestrator::outbound_to_handler_config(&ob) {
             Ok(handler) => {
                 // Idempotent, like the replace() path: drop any stale handler
