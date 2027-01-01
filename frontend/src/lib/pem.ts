@@ -7,6 +7,12 @@
  *  this check exists to catch. */
 const PEM_HEADER_RE = /-----BEGIN [A-Z ]+-----/;
 
+/** The first certificate in a PEM text, header and footer included — the leaf,
+ *  the one a pin is taken from. `null` until the block is complete. */
+export function firstPemCert(pem: string): string | null {
+  return /-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/.exec(pem)?.[0] ?? null;
+}
+
 /** antd validator: accept empty (the `required` check is separate) or any
  *  PEM-shaped blob. Loose on the header word, strict on the shape. */
 export function pemRule(message: string) {

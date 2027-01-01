@@ -107,9 +107,8 @@ export type SecurityKind = "none" | "tls" | "reality";
 /**
  * A self-signed certificate for a TLS inbound, as the form's "Generate"
  * button receives it: both halves in PEM, plus the certificate's SHA-256 —
- * the pin the inbound's share links will carry (`pinSHA256` / `pcs`). The form does not
- * show it (clients get it in the link); a script that sets the pin on another
- * server's outbound reads it here.
+ * the pin the inbound's share links will carry (`pinSHA256` / `pcs`), shown in
+ * the form for an outbound on another server that has to pin it by hand.
  */
 export type SelfSignedCert = { certificate: string, 
 /**

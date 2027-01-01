@@ -31,12 +31,13 @@ import {
   QuestionCircleOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { pemRule } from '@/lib/pem';
+import { firstPemCert, pemRule } from '@/lib/pem';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
+import { useApiScope } from '@/api/scope';
 import type {
   EchKeyBundle,
   SelfSignedCert,
@@ -46,6 +47,7 @@ import type {
 } from '@/api/types';
 import { FINGERPRINT_OPTIONS, fingerprintRule } from '../helpers';
 import { ChipGroup, Section } from '../widgets';
+import { isFilledCert } from '../form/adapters';
 import type { FormValues } from '../form/types';
 
 // h3 is exclusive: xray's splithttp hub only spins up a QUIC listener
@@ -113,11 +115,13 @@ const CURVE_OPTIONS = [
   { value: 'P-521', label: 'P-521' },
 ];
 
-
+const certPinKey = (pem: string | null) => ['cert-pin', pem] as const;
 
 export function TlsTab() {
   const { t } = useTranslation();
   const { message } = App.useApp();
+  const qc = useQueryClient();
+  const { base } = useApiScope();
   const form = Form.useFormInstance<FormValues>();
   // Read the current TLS `server_name` so the ECH keygen's `public_name`
   // matches whatever the operator is exposing. Falls back to xray's own
@@ -145,18 +149,25 @@ export function TlsTab() {
 
   // Self-signed certificate on demand. Usable for every protocol that reaches
   // this tab: the share link carries its pin (`pinSHA256=` for Hysteria 2,
-  // `pcs=` for VLESS), so a client pins it instead of refusing it.
+  // `pcs=` for VLESS), so a client pins it instead of refusing it. Asked of
+  // the server the inbound is on: with no SNI the certificate names its address.
   const certs = Form.useWatch('tls_certificates', form) as TlsCertificate[] | undefined;
+  const selfSigned = Boolean(Form.useWatch('tls_self_signed', form));
   const hasCert = (certs ?? []).some((c) => Boolean(c?.cert?.trim()));
+  const pinned = selfSigned ? certs?.find(isFilledCert) : undefined;
   const certKeygen = useMutation({
     mutationFn: async (sn: string) =>
       (
-        await apiClient.post<SelfSignedCert>('/keygen/tls-cert', undefined, {
+        await apiClient.post<SelfSignedCert>(`${base}/keygen/tls-cert`, undefined, {
           params: sn.trim() ? { server_name: sn.trim() } : {},
         })
       ).data,
     onSuccess: (issued) => {
+      // In place of the certificate the links pin; the others stay.
+      const rows = (form.getFieldValue('tls_certificates') ?? []) as TlsCertificate[];
+      const at = Math.max(0, rows.findIndex(isFilledCert));
       form.setFieldValue('tls_certificates', [
+        ...rows.slice(0, at),
         {
           source: 'inline',
           cert: issued.certificate,
@@ -166,8 +177,10 @@ export function TlsTab() {
           build_chain: false,
           one_time_loading: true,
         } satisfies TlsCertificate,
+        ...rows.slice(at + 1),
       ]);
       form.setFieldValue('tls_self_signed', true);
+      qc.setQueryData(certPinKey(firstPemCert(issued.certificate)), issued.pin_sha256);
       message.success(t('inbounds.tlsCertGenerated'));
     },
     onError: (err: unknown) =>
@@ -273,6 +286,16 @@ export function TlsTab() {
       </Form.List>
 
       <Form.Item
+        name="tls_self_signed"
+        label={t('inbounds.tlsSelfSigned')}
+        tooltip={t('inbounds.tlsSelfSignedTooltip')}
+        valuePropName="checked"
+      >
+        <Switch size="small" />
+      </Form.Item>
+      {pinned && <CertPin cert={pinned} />}
+
+      <Form.Item
         name="tls_server_name"
         label={t('inbounds.tlsServerName')}
         tooltip={t('inbounds.tlsServerNameTooltip')}
@@ -315,14 +338,6 @@ export function TlsTab() {
         name="tls_reject_unknown_sni"
         label={t('inbounds.tlsRejectUnknownSni')}
         tooltip={t('inbounds.tlsRejectUnknownSniTooltip')}
-        valuePropName="checked"
-      >
-        <Switch size="small" />
-      </Form.Item>
-      <Form.Item
-        name="tls_self_signed"
-        label={t('inbounds.tlsSelfSigned')}
-        tooltip={t('inbounds.tlsSelfSignedTooltip')}
         valuePropName="checked"
       >
         <Switch size="small" />
@@ -420,6 +435,47 @@ export function TlsTab() {
         </Form.Item>
       </Section>
     </>
+  );
+}
+
+/**
+ * The pin of a self-signed certificate: what share links hand to clients, and
+ * what an outbound on another server is set to by hand. It is derived from the
+ * certificate, so a new pin means a new certificate.
+ *
+ * Read off the PEM in the form, saved or not, by the same backend function the
+ * links use. A certificate given as a path has none — the panel does not read
+ * the file, and links for it are refused for that reason.
+ */
+function CertPin({ cert }: { cert: TlsCertificate }) {
+  const { t } = useTranslation();
+  const isPath = cert.source === 'path';
+  const pem = isPath ? null : firstPemCert(cert.cert);
+  const { data: pin, isFetching } = useQuery({
+    queryKey: certPinKey(pem),
+    queryFn: async () =>
+      (await apiClient.post<string | null>('/keygen/cert-pin', { certificate: pem })).data,
+    enabled: pem !== null,
+    staleTime: Infinity,
+  });
+  return (
+    <Form.Item
+      label={t('inbounds.tlsCertPin')}
+      tooltip={t('inbounds.tlsCertPinTooltip')}
+      htmlFor="tls-cert-pin"
+    >
+      <Input
+        id="tls-cert-pin"
+        readOnly
+        value={pin ?? ''}
+        status={!pin && !isFetching ? 'warning' : undefined}
+        placeholder={
+          isFetching ? '' : t(isPath ? 'inbounds.tlsCertPinPath' : 'inbounds.tlsCertPinUnreadable')
+        }
+        style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}
+        suffix={pin ? <Typography.Text copyable={{ text: pin }} /> : undefined}
+      />
+    </Form.Item>
   );
 }
 

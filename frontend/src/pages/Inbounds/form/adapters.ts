@@ -19,6 +19,7 @@ import type {
   SecurityConfig,
   Sniffing,
   SocketOpt,
+  TlsCertificate,
   TlsSecurity,
   TransportConfig,
   VlessProtocol,
@@ -545,6 +546,12 @@ function buildTransport(v: FormValues): TransportConfig {
   }
 }
 
+/** Whether a certificate row is saved: one with either half missing is dropped.
+ *  The first row that is saved is the one share links pin. */
+export function isFilledCert(c: TlsCertificate | undefined): boolean {
+  return Boolean(c?.cert?.trim() && c.key?.trim());
+}
+
 function buildSecurity(v: FormValues): SecurityConfig {
   switch (v.security) {
     case 'none':
@@ -569,9 +576,7 @@ function buildSecurity(v: FormValues): SecurityConfig {
       };
     case 'tls': {
       const tls: TlsSecurity = {
-        certificates: (v.tls_certificates ?? []).filter(
-          (c) => c.cert.trim() !== '' && c.key.trim() !== '',
-        ),
+        certificates: (v.tls_certificates ?? []).filter(isFilledCert),
         server_name: v.tls_server_name || null,
         alpn: v.tls_alpn && v.tls_alpn.length > 0 ? v.tls_alpn : null,
         fingerprint: orNull(v.tls_fingerprint),

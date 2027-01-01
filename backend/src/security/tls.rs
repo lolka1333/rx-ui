@@ -52,6 +52,13 @@ fn pem_first_certificate_der(pem: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD.decode(b64).ok()
 }
 
+/// SHA-256 of the first certificate in a PEM blob, in lowercase hex — the
+/// format both xray's `pinnedPeerCertSha256` and the hysteria2 `pinSHA256` URI
+/// param accept for a fingerprint. `None` when there is no certificate to read.
+pub fn pem_pin_sha256(pem: &str) -> Option<String> {
+    Some(hex_lower(&Sha256::digest(pem_first_certificate_der(pem)?)))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, TS, PartialEq, Eq)]
 #[ts(export, export_to = "../../frontend/src/api/types/security.ts")]
 pub struct TlsCertificate {
@@ -160,10 +167,7 @@ impl TlsSecurity {
         if !matches!(spec.source, TlsCertSource::Inline) {
             return None;
         }
-        let der = pem_first_certificate_der(&spec.cert)?;
-        // Lowercase hex — the format both xray's `pinnedPeerCertSha256` and
-        // the hysteria2 `pinSHA256` URI param accept for a fingerprint.
-        Some(hex_lower(&Sha256::digest(der)))
+        pem_pin_sha256(&spec.cert)
     }
 
     fn build_one_certificate(spec: &TlsCertificate) -> anyhow::Result<XrayCertificate> {

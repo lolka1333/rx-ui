@@ -297,9 +297,8 @@ pub async fn generate_ech_server_keys(
 
 /// A self-signed certificate for a TLS inbound, as the form's "Generate"
 /// button receives it: both halves in PEM, plus the certificate's SHA-256 —
-/// the pin the inbound's share links will carry (`pinSHA256` / `pcs`). The form does not
-/// show it (clients get it in the link); a script that sets the pin on another
-/// server's outbound reads it here.
+/// the pin the inbound's share links will carry (`pinSHA256` / `pcs`), shown in
+/// the form for an outbound on another server that has to pin it by hand.
 #[derive(serde::Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../frontend/src/api/types/security.ts")]
 pub struct SelfSignedCert {
@@ -691,7 +690,9 @@ mod wireguard_tests {
 #[cfg(test)]
 mod self_signed_tests {
     use super::*;
-    use crate::security::tls::{TlsCertSource, TlsCertUsage, TlsCertificate, TlsSecurity};
+    use crate::security::tls::{
+        TlsCertSource, TlsCertUsage, TlsCertificate, TlsSecurity, pem_pin_sha256,
+    };
     use rcgen::PublicKeyData as _;
 
     fn inbound_tls(cert: &SelfSignedCert) -> TlsSecurity {
@@ -719,6 +720,19 @@ mod self_signed_tests {
             inbound_tls(&cert).cert_pin_sha256().as_deref(),
             Some(cert.pin_sha256.as_str())
         );
+    }
+
+    /// The form asks for the pin of whatever PEM is in its field: a chain is
+    /// pinned by its leaf, and text with no certificate in it has no pin.
+    #[test]
+    fn a_pasted_chain_is_pinned_by_its_leaf() {
+        let leaf = generate_self_signed_cert("hy.example.com").unwrap();
+        let other = generate_self_signed_cert("ca.example.com").unwrap();
+        let chain = format!("{}\r\n{}", leaf.certificate, other.certificate);
+        assert_eq!(pem_pin_sha256(&chain), Some(leaf.pin_sha256));
+        for none in ["", "/etc/ssl/fullchain.pem", other.key.as_str()] {
+            assert_eq!(pem_pin_sha256(none), None, "{none:.20}");
+        }
     }
 
     /// The key is the one the certificate was issued for, in the PKCS#8 form
