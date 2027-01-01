@@ -73,4 +73,12 @@
 .ant-menu li.ant-menu-item[data-menu-id$="theme-darker"].ant-menu-item-selected {
   background-color: transparent !important;
 }
-
+
+/* A Select without search still keeps a text field inside, read-only and
+   invisible. iOS does not look at read-only: a tap puts its AutoFill bar in the
+   corner of the screen, with no keyboard to go with it. A hidden field cannot
+   take focus, so the bar has nothing to appear for; the list opens either way.
+   `is-ios` comes from index.html, the other half of this is lib/iosSelect.ts. */
+.is-ios .ant-select-input[readonly] {
+  visibility: hidden;
+}

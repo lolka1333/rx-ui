@@ -60,11 +60,14 @@ export function Root() {
     // is an operator console, and every text field in it — a server address, a
     // tag, a path — is a value the browser has no business remembering or
     // offering back. The two password fields ask for their own semantics at
-    // their call sites, which overrides this.
+    // their call sites, which overrides this. A Select has a text field inside,
+    // and unless told otherwise calls it a new password: iOS then offers
+    // passwords on every tap in a form that has one.
     <ConfigProvider
       locale={ANTD_LOCALES[locale]}
       theme={antdTheme}
       input={{ autoComplete: 'off' }}
+      select={{ autoComplete: 'off' }}
     >
       {/* <AntdApp> provides a context-aware message/notification/modal so
           static `message.success(...)` calls pick up the current theme and

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { Root } from './Root';
 import { useTheme } from '@/stores/theme';
 import { applyCssVariables } from '@/theme/tokens';
+import { leaveFieldOnSelectTap } from '@/lib/iosSelect';
 import './index.css';
 
 // Paint with the persisted palette from the very first frame.
@@ -20,6 +21,8 @@ import './index.css';
 // duplicated and nothing can drift. zustand's persist middleware hydrates
 // localStorage synchronously, so the mode here is already the stored one.
 applyCssVariables(useTheme.getState().mode);
+
+leaveFieldOnSelectTap();
 
 // HMR safety: when this entry module is re-evaluated by Vite (which
 // happens on hot reload), calling `createRoot` a second time on the

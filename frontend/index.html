@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // iOS zooms the page in on every tap into a field whose text is under
+      // 16px — ours is 14px, and a Select is such a field too — and does not
+      // zoom back out. It keeps within the page's own limit when it does that,
+      // while pinching ignores the limit there. Elsewhere the limit would take
+      // pinching away, so only iOS, the one that knows this property, gets it.
+      // The class is for what else only iOS needs: see lib/iosSelect.ts.
+      if (window.CSS && CSS.supports('-webkit-touch-callout', 'none')) {
+        document.documentElement.classList.add('is-ios');
+        document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+      }
+    </script>
     <!-- Empty favicon: no tab icon, but it still suppresses the browser's
          automatic /favicon.ico request (which 404s in dev). -->
     <link rel="icon" href="data:," />
