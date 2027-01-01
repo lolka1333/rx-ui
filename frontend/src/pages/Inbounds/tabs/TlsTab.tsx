@@ -18,6 +18,7 @@ import {
   Form,
   Input,
   InputNumber,
+  Popconfirm,
   Radio,
   Select,
   Switch,
@@ -28,6 +29,7 @@ import {
   DeleteOutlined,
   PlusOutlined,
   QuestionCircleOutlined,
+  ReloadOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -49,6 +51,7 @@ import { FINGERPRINT_OPTIONS, fingerprintRule } from '../helpers';
 import { ChipGroup, Section } from '../widgets';
 import { isFilledCert } from '../form/adapters';
 import type { FormValues } from '../form/types';
+import { ACME_CERTS_KEY, acmeErrorText, issueAcme } from './acme';
 import { IssueCertModal, type IssuedCert } from './IssueCertModal';
 
 // h3 is exclusive: xray's splithttp hub only spins up a QUIC listener
@@ -117,8 +120,6 @@ const CURVE_OPTIONS = [
 ];
 
 const certPinKey = (pem: string | null) => ['cert-pin', pem] as const;
-
-const ACME_CERTS_KEY = ['acme-certs'] as const;
 
 /** A certificate row with the usual settings: a server certificate, and one in
  *  files is re-read, so a renewed one is picked up. */
@@ -639,10 +640,13 @@ function CertificateRow({ name, onRemove, usageOpts }: CertificateRowProps) {
 }
 
 /** What there is to say about a Let's Encrypt certificate: whose it is, how long
- *  it has, and whether renewing it went wrong. Nothing in it is typed in. */
+ *  it has, and whether renewing it went wrong. Nothing in it is typed in; the
+ *  button is for not waiting until the panel renews it on its own. */
 function AcmeStatus({ name }: { name: number }) {
   const { t, i18n } = useTranslation();
-  const { base, key } = useApiScope();
+  const { message } = App.useApp();
+  const qc = useQueryClient();
+  const { base, key, node } = useApiScope();
   const form = Form.useFormInstance<FormValues>();
   const domain = Form.useWatch(['tls_certificates', name, 'cert'], { form, preserve: true }) as
     | string
@@ -654,23 +658,64 @@ function AcmeStatus({ name }: { name: number }) {
   const cert = held?.find((c) => c.domain === domain);
   const date = cert && fmtCertDate(cert.not_after, i18n.language);
   const expired = cert !== undefined && cert.not_after * 1000 < dataUpdatedAt;
+  const renew = useMutation({
+    mutationFn: () => issueAcme(base, { domain: domain ?? '', anew: true }),
+    onSuccess: () => {
+      // Not returned: it is a promise of the message closing, and would be waited for.
+      void message.success(t(cert ? 'inbounds.tlsAcmeRenewed' : 'inbounds.tlsCertGenerated'), 6);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: key(...ACME_CERTS_KEY) }),
+  });
+  // What went wrong just now, or else when the panel last tried.
+  const failure = renew.isPending
+    ? undefined
+    : renew.error
+      ? acmeErrorText(renew.error, Boolean(node), t)
+      : cert?.last_error;
   return (
     <div style={{ overflowWrap: 'anywhere' }}>
       <div>{domain}</div>
       {cert && (
-        <Typography.Text type={expired ? 'danger' : 'secondary'} style={{ fontSize: 12 }}>
+        <Typography.Text
+          type={expired ? 'danger' : 'secondary'}
+          style={{ display: 'block', fontSize: 12 }}
+        >
           {t(expired ? 'inbounds.tlsAcmeExpired' : 'inbounds.tlsAcmeValid', { date })}
         </Typography.Text>
       )}
       {held && !cert && (
-        <Typography.Text type="danger" style={{ fontSize: 12 }}>
+        <Typography.Text type="danger" style={{ display: 'block', fontSize: 12 }}>
           {t('inbounds.tlsAcmeMissing')}
         </Typography.Text>
       )}
-      {cert?.last_error && (
+      {failure && (
         <Typography.Paragraph type="danger" style={{ fontSize: 12, margin: '4px 0 0' }}>
-          {t('inbounds.tlsAcmeRenewFailed', { error: cert.last_error })}
+          {t(cert ? 'inbounds.tlsAcmeRenewFailed' : 'inbounds.tlsAcmeIssueFailed', {
+            error: failure,
+          })}
         </Typography.Paragraph>
+      )}
+      {held && (
+        // Asked about only while the certificate is fine: then it is a whim, and
+        // there are few of them to spend.
+        <Popconfirm
+          title={t('inbounds.tlsAcmeRenewConfirm')}
+          description={<div style={{ maxWidth: 300 }}>{t('inbounds.tlsAcmeRenewLimit')}</div>}
+          disabled={!cert || expired || Boolean(failure) || renew.isPending}
+          okText={t('inbounds.tlsAcmeRenew')}
+          cancelText={t('common.cancel')}
+          onConfirm={() => renew.mutate()}
+        >
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={renew.isPending}
+            onClick={!cert || expired || failure ? () => renew.mutate() : undefined}
+            style={{ marginTop: 10 }}
+          >
+            {t(cert ? 'inbounds.tlsAcmeRenew' : 'inbounds.tlsIssueRun')}
+          </Button>
+        </Popconfirm>
       )}
     </div>
   );

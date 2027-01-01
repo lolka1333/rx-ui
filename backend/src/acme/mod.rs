@@ -245,9 +245,10 @@ async fn in_use(db: &DbPool) -> anyhow::Result<HashSet<String>> {
 // ---------------------------------------------------------------------------
 
 /// A certificate for `domain`, and whether one already held was good enough:
-/// Let's Encrypt gives the same name only five a week.
-pub async fn issue(db: &DbPool, domain: &str) -> anyhow::Result<(StoredCert, bool)> {
-    obtain(db, &authority(), Path::new(DIR), domain).await
+/// Let's Encrypt gives the same name only five a week. With `anew` a fresh one
+/// is asked for regardless.
+pub async fn issue(db: &DbPool, domain: &str, anew: bool) -> anyhow::Result<(StoredCert, bool)> {
+    obtain(db, &authority(), Path::new(DIR), domain, anew).await
 }
 
 async fn obtain(
@@ -255,11 +256,13 @@ async fn obtain(
     ca: &Authority,
     dir: &Path,
     domain: &str,
+    anew: bool,
 ) -> anyhow::Result<(StoredCert, bool)> {
     let _turn = ORDERS.lock().await;
     let now = chrono::Utc::now().timestamp();
     let held = load(db, domain).await?;
     if let Some(cert) = &held
+        && !anew
         && cert.directory == ca.directory
         && !cert.due(now)
     {
@@ -278,7 +281,12 @@ async fn obtain(
             Ok((cert, false))
         }
         Err(e) => {
-            if let Some(mut cert) = held {
+            // Kept only for one that is due, which is retried and then clears it.
+            // Renewed early by hand, the reason is on the screen already, and
+            // would otherwise stay on the card for months.
+            if let Some(mut cert) = held
+                && cert.due(now)
+            {
                 cert.last_attempt = now;
                 cert.last_error = format!("{e:#}");
                 save(db, &cert).await?;
@@ -328,7 +336,7 @@ async fn renew(db: &DbPool, ca: &Authority, dir: &Path) -> anyhow::Result<()> {
             let rested = now - cert.last_attempt >= RETRY_AFTER_SECS;
             if cert.due(now)
                 && (cert.last_error.is_empty() || rested)
-                && let Err(e) = obtain(db, ca, dir, &cert.domain).await
+                && let Err(e) = obtain(db, ca, dir, &cert.domain, false).await
             {
                 tracing::error!("certificate for {} not renewed: {e:#}", cert.domain);
             }

@@ -28,6 +28,9 @@ pub fn routes() -> Router<AppState> {
 #[ts(export, export_to = "../../frontend/src/api/types/acme.ts")]
 pub struct AcmeIssueRequest {
     pub domain: String,
+    /// Get a new certificate even if the one held is good for a while yet.
+    #[serde(default)]
+    pub anew: bool,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -59,7 +62,8 @@ async fn issue(
     }
     // Detached: an order takes a while, and giving up on the page half way must
     // not waste it. Asked again, it finds the certificate there.
-    let order = crate::uncancellable(async move { acme::issue(&state.db, &domain).await });
+    let order =
+        crate::uncancellable(async move { acme::issue(&state.db, &domain, req.anew).await });
     let (cert, reused) = order
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!("issue task did not finish: {e}")))?

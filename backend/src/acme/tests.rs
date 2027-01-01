@@ -39,6 +39,8 @@ struct Ca {
     http_port: u16,
     /// Cannot reach the domain, whatever the panel does.
     unreachable: AtomicBool,
+    /// Checked the domain a while ago and takes its word for it.
+    remembers: AtomicBool,
     /// Does not know the account the next order is placed under.
     forgetful: AtomicBool,
     accounts: AtomicUsize,
@@ -139,7 +141,11 @@ async fn new_order(State(ca): State<Arc<Ca>>, body: Bytes) -> Response {
     }
     assert_eq!(payload(&body)["identifiers"][0]["value"], DOMAIN);
     ca.orders.fetch_add(1, SeqCst);
-    *ca.stage.lock() = Stage::Pending;
+    *ca.stage.lock() = if ca.remembers.load(SeqCst) {
+        Stage::Ready
+    } else {
+        Stage::Pending
+    };
     created(format!("{}/order", ca.base), ca.order())
 }
 
@@ -245,8 +251,12 @@ impl Bench {
     }
 
     async fn obtain(&self) -> anyhow::Result<(StoredCert, bool)> {
+        self.ask(false).await
+    }
+
+    async fn ask(&self, anew: bool) -> anyhow::Result<(StoredCert, bool)> {
         // Orders within one process share the token map; here, the token too.
-        super::obtain(&self.db, &self.authority, &self.dir, DOMAIN).await
+        super::obtain(&self.db, &self.authority, &self.dir, DOMAIN, anew).await
     }
 
     fn on_disk(&self) -> (String, String) {
@@ -371,6 +381,26 @@ async fn renews_in_the_last_third_what_an_inbound_uses() {
         (new.cert, new.key),
         "the core finds it there"
     );
+}
+
+/// The button on the card. The CA has just checked the domain and does not ask
+/// again; a failure leaves the certificate, and no note on it, as they were.
+#[tokio::test]
+async fn renewed_by_hand_before_its_time() {
+    let bench = Bench::new().await;
+    let (old, _) = bench.obtain().await.unwrap();
+
+    bench.ca.remembers.store(true, SeqCst);
+    let (new, reused) = bench.ask(true).await.unwrap();
+    assert!(!reused);
+    assert_ne!(new.key, old.key);
+    assert_eq!(bench.on_disk(), (new.cert.clone(), new.key.clone()));
+
+    bench.ca.remembers.store(false, SeqCst);
+    bench.ca.unreachable.store(true, SeqCst);
+    assert!(bench.ask(true).await.is_err());
+    let held = bench.stored().await.unwrap();
+    assert_eq!((held.key, held.last_error), (new.key, String::new()));
 }
 
 #[tokio::test]

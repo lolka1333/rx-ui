@@ -13,7 +13,11 @@ not_after: number,
  */
 last_error: string | null, };
 
-export type AcmeIssueRequest = { domain: string, };
+export type AcmeIssueRequest = { domain: string, 
+/**
+ * Get a new certificate even if the one held is good for a while yet.
+ */
+anew: boolean, };
 
 export type AcmeIssued = { cert: AcmeCert, 
 /**

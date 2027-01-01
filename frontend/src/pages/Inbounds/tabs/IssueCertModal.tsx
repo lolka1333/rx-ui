@@ -12,15 +12,13 @@ import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
 import { useApiScope } from '@/api/scope';
 import type { AcmeIssued, SelfSignedCert } from '@/api/types';
+import { acmeErrorText, issueAcme } from './acme';
 
 type Kind = 'self' | 'acme';
 
 export type IssuedCert =
   | { kind: 'self'; cert: SelfSignedCert }
   | { kind: 'acme'; issued: AcmeIssued };
-
-/** The panel gives up on an order after four minutes, and says why. */
-const ACME_TIMEOUT = 5 * 60_000;
 
 const LETS_ENCRYPT_TERMS = 'https://letsencrypt.org/repository/';
 
@@ -67,12 +65,8 @@ function IssueCert({ serverName, replaces, fromCa, onIssued, onClose }: IssueCer
       const abort = new AbortController();
       request.current = abort;
       if (kind === 'acme') {
-        const { data } = await apiClient.post<AcmeIssued>(
-          `${base}/acme/issue`,
-          { domain: domain.trim() },
-          { timeout: ACME_TIMEOUT, signal: abort.signal },
-        );
-        return { kind, issued: data };
+        const request = { domain: domain.trim(), anew: false };
+        return { kind, issued: await issueAcme(base, request, abort.signal) };
       }
       const { data } = await apiClient.post<SelfSignedCert>(`${base}/keygen/tls-cert`, undefined, {
         params: serverName ? { server_name: serverName } : {},
@@ -84,11 +78,10 @@ function IssueCert({ serverName, replaces, fromCa, onIssued, onClose }: IssueCer
   // Callbacks given here, not to the hook, stay silent once the window is gone.
   const run = () => issue.mutate(undefined, { onSuccess: onIssued });
 
-  const status = (issue.error as { response?: { status?: number } } | null)?.response?.status;
   const error =
     issue.error &&
-    (node && kind === 'acme' && status === 404
-      ? t('inbounds.tlsAcmeOldNode')
+    (kind === 'acme'
+      ? acmeErrorText(issue.error, Boolean(node), t)
       : (apiErrorMessage(issue.error) ?? t('inbounds.tlsCertGenerateError')));
 
   const choices: Array<{ value: Kind; title: string; hint: string }> = [
