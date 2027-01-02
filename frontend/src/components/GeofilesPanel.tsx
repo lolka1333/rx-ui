@@ -22,6 +22,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
+import { geofilesQuery } from '@/api/geofiles';
 import { useApiScope } from '@/api/scope';
 import { apiErrorMessage } from '@/api/errors';
 import { useLoadState } from '@/api/loadState';
@@ -64,12 +65,10 @@ export function GeofilesPanel() {
   const qc = useQueryClient();
   // This panel's geofiles, or a node's (the updates dialog opened on it).
   const scope = useApiScope();
-  const panelKey = scope.key('geofiles');
+  const panelQuery = geofilesQuery(scope);
+  const panelKey = panelQuery.queryKey;
 
-  const panelQ = useQuery<GeoPanel>({
-    queryKey: panelKey,
-    queryFn: async () => (await apiClient.get<GeoPanel>(`${scope.base}/xray/geofiles`)).data,
-  });
+  const panelQ = useQuery(panelQuery);
   const state = useLoadState([panelQ]);
   const data = panelQ.data;
 

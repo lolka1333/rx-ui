@@ -1,28 +1,12 @@
-import {
-  App,
-  Modal,
-  Collapse,
-  Alert,
-  Typography,
-  Button,
-  Grid,
-  Segmented,
-  Input,
-  theme,
-} from 'antd';
+import { Modal, Collapse, Alert, Typography, Segmented, Input, theme } from 'antd';
 import { ToolOutlined, GlobalOutlined, CheckOutlined, LinkOutlined } from '@ant-design/icons';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { apiClient } from '@/api/client';
-import { finalMaskSupportKey } from '@/api/finalmaskSupport';
-import { ApiScopeContext, scopeFor } from '@/api/scope';
-import { apiErrorMessage } from '@/api/errors';
+import { ApiScopeContext } from '@/api/scope';
 import { GeofilesPanel } from '@/components/GeofilesPanel';
-import { useLoadState } from '@/api/loadState';
 import { LoadError } from '@/components/LoadState';
 import { compareXrayTags, MIN_XRAY_TAG } from '@/lib/xrayVersion';
 import type { XrayRelease } from '@/api/types';
+import { fmtAgo, fmtSize, useXrayUpdate } from './xrayUpdate';
 
 interface Props {
   open: boolean;
@@ -34,207 +18,35 @@ interface Props {
   node?: { id: string; name: string };
 }
 
-/** The node answers once it has downloaded the release; the backend gives it
- *  five minutes, this a little longer. */
-const NODE_INSTALL_TIMEOUT = 5.5 * 60_000;
-
-function fmtSize(bytes: number | null | undefined): string {
-  if (!bytes) return '';
-  const mb = bytes / (1024 * 1024);
-  return `${mb.toFixed(1)} MB`;
-}
-
-// Relative "published" time (e.g. "3 days ago" / "3 дня назад") via the
-// built-in Intl API — no dayjs plugin needed, and it localizes off the active
-// i18n language. Picks the largest sensible unit down to minutes.
-function fmtAgo(iso: string | null | undefined, locale: string): string {
-  if (!iso) return '';
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return '';
-  const diffSec = Math.round((then - Date.now()) / 1000);
-  const abs = Math.abs(diffSec);
-  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
-  const units: [Intl.RelativeTimeFormatUnit, number][] = [
-    ['year', 31_536_000],
-    ['month', 2_592_000],
-    ['week', 604_800],
-    ['day', 86_400],
-    ['hour', 3_600],
-    ['minute', 60],
-  ];
-  for (const [unit, secs] of units) {
-    if (abs >= secs) return rtf.format(Math.round(diffSec / secs), unit);
-  }
-  return rtf.format(diffSec, 'second');
-}
-
 export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props) {
   const { t, i18n } = useTranslation();
-  const forNode = node !== undefined;
-  const base = node ? `/nodes/${node.id}/api` : '';
-  const nodeId = node?.id;
-  const nodeName = node?.name;
-  const scope = useMemo(
-    () => scopeFor(nodeId === undefined || nodeName === undefined ? null : { id: nodeId, name: nodeName }),
-    [nodeId, nodeName],
-  );
-  // A node's binary came from wherever it was last installed from — kept per
-  // node, so one node on a fork does not mark this panel's as one.
-  const installedSrcKey = node ? `xray-installed-src:${node.id}` : 'xray-installed-src';
-  const { message } = App.useApp();
-  const qc = useQueryClient();
-  const screens = Grid.useBreakpoint();
-  const isMobile = !screens.sm;
-  const [selected, setSelected] = useState<string | null>(null);
-  // Release source: the official upstream repo, or a custom one by link (the
-  // operator's own fork). Persisted per-browser so the choice survives reload.
-  const [source, setSource] = useState<'official' | 'link'>(() =>
-    localStorage.getItem('xray-src') === 'link' ? 'link' : 'official',
-  );
-  const [link, setLink] = useState(() => localStorage.getItem('xray-src-link') ?? '');
-  // Debounce the link before it drives the query so typing a repo URL doesn't
-  // fire — and 400 — a /releases request on every keystroke.
-  const [debouncedLink, setDebouncedLink] = useState(link);
-  const repo = source === 'link' ? debouncedLink.trim() : '';
-  // Which source the currently-installed binary came from ('official' or a repo
-  // link). Lets install disable only for the version installed FROM THIS source
-  // — a same-tag build from a different source (custom fork) stays installable.
-  const [installedSrc, setInstalledSrc] = useState(
-    () => localStorage.getItem(installedSrcKey) ?? 'official',
-  );
-  // True only when the picker is showing the same source the running binary was
-  // installed from — so a tag match means "this exact build is installed" (not
-  // just a same-tag build from another source).
-  const installedHere = (repo || 'official') === installedSrc;
-
-  const releasesQ = useQuery<XrayRelease[]>({
-    // Key by source so official and an empty custom link don't share a cache
-    // entry (both have repo=""); switching sources then shows the right list.
-    queryKey: [
-      'xray-releases',
-      ...(node ? ['node', node.id] : []),
-      source === 'official' ? 'official' : repo,
-    ],
-    // Limit to the 6 most recent releases — older versions are rarely the
-    // pick, and a shorter list keeps the mobile modal from looking like
-    // a wall of releases.
-    queryFn: async () =>
-      (
-        await apiClient.get<XrayRelease[]>(`${base}/xray/releases`, {
-          params: { limit: 6, ...(repo ? { repo } : {}) },
-          // Through the node: its own answer waits on GitHub too.
-          ...(node ? { timeout: 30_000 } : {}),
-        })
-      ).data,
-    // Don't fire for the link source until there's actually a link typed.
-    enabled: open && (source === 'official' || repo.length > 0),
-    staleTime: 5 * 60_000,
-    // A malformed custom link is a 400 — retrying 3× just delays the error.
-    retry: false,
+  const {
+    scope,
+    source,
+    setSource,
+    link,
+    setLink,
+    releases,
+    isLoading,
+    state,
+    picked: selected,
+    setSelected,
+    isInstalled,
+    installable,
+    installing,
+    step,
+    action,
+    install,
+  } = useXrayUpdate({
+    open,
+    currentVersion,
+    node,
+    // A node opens on what its "↑" mark offered.
+    offerNewest: node !== undefined,
+    onInstalled: onClose,
   });
-  const { data: releases, isLoading } = releasesQ;
-  const state = useLoadState([releasesQ]);
-
-  // Debounce the typed link (~400ms) so the release query fires once the
-  // operator pauses, not once per keystroke (each partial link would 400).
-  useEffect(() => {
-    const id = setTimeout(() => setDebouncedLink(link), 400);
-    return () => clearTimeout(id);
-  }, [link]);
-
-  // A version picked or seeded under one source must not carry over to another —
-  // clear the selection whenever the effective source changes.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSelected(null);
-  }, [source, repo]);
-
-  useEffect(() => {
-    // Deliberate open-triggered seeding of the version picker, not a render
-    // cascade — runs once per open while nothing is selected. Only pre-select
-    // the running version when the picker shows the source it was installed from.
-    if (!open || selected) return;
-    // A node opens on the newest stable release above what it runs — what its
-    // "↑" mark on the Nodes page offered — so it waits for the list.
-    if (forNode) {
-      if (!releases) return;
-      const newer = releases.find(
-        (r) => r.asset_url && !r.prerelease && (compareXrayTags(r.tag, currentVersion) ?? 0) > 0,
-      );
-      if (newer) {
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setSelected(newer.tag);
-        return;
-      }
-    }
-    if (installedHere && currentVersion) setSelected(currentVersion);
-  }, [open, forNode, releases, installedHere, currentVersion, selected]);
-
-  // Persist the source choice + custom link so they survive a reload. An effect
-  // (not the change handlers) guarantees it fires for every state update.
-  useEffect(() => {
-    localStorage.setItem('xray-src', source);
-    localStorage.setItem('xray-src-link', link);
-  }, [source, link]);
-
-  const install = useMutation({
-    // Install downloads a ~30 MB archive from GitHub, unpacks it, and may
-    // restart xray — easily 30-60s on a slow link. Override the 15s global
-    // axios timeout for this single call so the request doesn't abort
-    // mid-download while the backend keeps working.
-    mutationFn: async (vars: { tag: string; repo: string }) =>
-      apiClient.post(
-        `${base}/xray/install`,
-        { tag: vars.tag, ...(vars.repo ? { repo: vars.repo } : {}) },
-        { timeout: node ? NODE_INSTALL_TIMEOUT : 5 * 60_000 },
-      ),
-    onSuccess: (_d, vars) => {
-      // Source is pinned in the mutation variables (captured at mutate time),
-      // so flipping the picker during the 30-60s install can't record the
-      // wrong installed source. Empty repo ≡ official.
-      const src = vars.repo || 'official';
-      localStorage.setItem(installedSrcKey, src);
-      setInstalledSrc(src);
-      // Another core, another set of masks.
-      void qc.invalidateQueries({ queryKey: finalMaskSupportKey(scopeFor(node ?? null)) });
-      if (node) {
-        void qc.invalidateQueries({ queryKey: ['nodes'] });
-        message.success(t('nodes.xray.installed', { tag: vars.tag, name: node.name }));
-      } else {
-        void qc.invalidateQueries({ queryKey: ['dashboard-overview'] });
-        message.success(t('xrayUpdates.installed', { tag: vars.tag }));
-      }
-      onClose();
-    },
-    onError: (err: unknown) => {
-      message.error(apiErrorMessage(err) ?? t('xrayUpdates.installError'));
-    },
-  });
-
-  const installable =
-    selected !== null &&
-    // The version installed from the current source isn't re-installable; a
-    // same-tag build from a different source (custom fork over official) is.
-    // On a node it is: a reinstall is the one repair there is from here, and
-    // what was installed from where is only this browser's guess.
-    (forNode || !(installedHere && selected === currentVersion)) &&
-    releases?.some((r) => r.tag === selected && r.asset_url);
-
-  const onInstall = () => {
-    if (selected) install.mutate({ tag: selected, repo });
-  };
-
   // On a node the button and the note say what the pick does to what it runs.
-  const step = !node || !selected ? null : compareXrayTags(selected, currentVersion);
-  const okText = !node
-    ? t('common.install')
-    : selected === currentVersion
-      ? t('nodes.xray.reinstall')
-      : step === null || !selected
-        ? t('common.install')
-        : step > 0
-          ? t('nodes.xray.update', { tag: selected })
-          : t('nodes.xray.rollback', { tag: selected });
+  const okText = node ? action : t('common.install');
   const nodeNote = !node || !selected ? null : selected === currentVersion ? (
     <Alert type="success" showIcon title={t('nodes.xray.noteSame')} />
   ) : step === null ? (
@@ -250,26 +62,6 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
       title={t('nodes.xray.noteRollback', { tag: selected, current: currentVersion })}
     />
   );
-
-  // Custom footer so we can stack buttons full-width on phones (taller, easier
-  // to tap; the default antd footer right-aligns small buttons).
-  const footer = isMobile ? (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <Button
-        type="primary"
-        block
-        size="large"
-        loading={install.isPending}
-        disabled={!installable}
-        onClick={onInstall}
-      >
-        {okText}
-      </Button>
-      <Button block size="large" onClick={onClose}>
-        {t('common.close')}
-      </Button>
-    </div>
-  ) : undefined;
 
   const rowLabels = {
     preRelease: t('xrayUpdates.preRelease'),
@@ -354,8 +146,8 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
             <ReleaseRow
               key={r.tag}
               release={r}
-              isCurrent={installedHere && r.tag === currentVersion}
-              isLatest={idx === 0 && !(installedHere && r.tag === currentVersion)}
+              isCurrent={isInstalled(r.tag)}
+              isLatest={idx === 0 && !isInstalled(r.tag)}
               isSelected={r.tag === selected}
               isTabStop={r.tag === tabStopTag}
               onSelect={() => r.asset_url && setSelected(r.tag)}
@@ -374,26 +166,15 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
       open={open}
       title={node ? t('nodes.xray.title', { name: node.name }) : t('xrayUpdates.title')}
       onCancel={onClose}
-      onOk={onInstall}
+      onOk={install}
       okText={okText}
-      okButtonProps={{ disabled: !installable, loading: install.isPending }}
+      okButtonProps={{ disabled: !installable, loading: installing }}
       cancelText={t('common.close')}
-      width={isMobile ? '100%' : 560}
-      centered={!isMobile}
-      // Phone layout: snap to top edge, fill width, square corners — feels
-      // like a native bottom-sheet rather than a desktop dialog floating in
-      // the middle of a tall viewport.
-      style={
-        isMobile
-          ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 }
-          : undefined
-      }
+      width={560}
+      centered
       styles={{
         body: {
-          // On phones leave room for header (56) + footer with stacked
-          // buttons (~140) + safe-area. On desktop the footer is shorter and
-          // the title is centered higher, ~180px is enough breathing room.
-          maxHeight: isMobile ? 'calc(100dvh - 220px)' : 'calc(100vh - 180px)',
+          maxHeight: 'calc(100vh - 180px)',
           overflowY: 'auto',
           // Reserve space for the scrollbar so it doesn't overlay the right
           // edge of release rows. `paddingRight` keeps the Alert and rows
@@ -403,8 +184,6 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
           paddingRight: 8,
         },
       }}
-      wrapClassName={isMobile ? 'app-modal-fullscreen' : undefined}
-      footer={footer}
     >
       {/* Xray + Geofiles are both collapsible; Xray is open by default. The
           geofiles panel takes its server from the scope: a node's are its own. */}
@@ -465,17 +244,6 @@ export function XrayUpdatesModal({ open, onClose, currentVersion, node }: Props)
         }
         .app-updates-collapse .ant-collapse-content-box {
           padding: 12px 4px 8px !important;
-        }
-
-        @media (max-width: 575px) {
-          /* Snap-to-edge feel for the modal on phones (antd v6 doesn't expose
-             a styles.content slot, so we override by wrapper class). Antd 6
-             renamed that class from ant-modal-content to ant-modal-container;
-             under the old name this rule matched nothing at all. */
-          .app-modal-fullscreen .ant-modal-container {
-            border-radius: 0 !important;
-            min-height: 100dvh;
-          }
         }
       `}</style>
     </Modal>

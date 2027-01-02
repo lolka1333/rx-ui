@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { apiClient } from '@/api/client';
 import { apiErrorMessage } from '@/api/errors';
-import { XrayUpdatesModal } from '@/components/XrayUpdatesModal';
+import { XrayUpdates } from '@/components/XrayUpdates';
 import { LogsModal } from '@/components/LogsModal';
 import { BackupModal } from '@/components/BackupModal';
 import { ServerInfoCard } from '@/components/ServerInfoCard';
@@ -333,10 +333,11 @@ export function Dashboard() {
         </Col>
       </Row>
 
-      <XrayUpdatesModal
+      <XrayUpdates
         open={updatesOpen}
         onClose={() => setUpdatesOpen(false)}
         currentVersion={data?.xray.version ?? null}
+        running={data?.xray.running ?? false}
       />
       <LogsModal open={logsOpen} onClose={() => setLogsOpen(false)} />
       <BackupModal open={backupOpen} onClose={() => setBackupOpen(false)} />

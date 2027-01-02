@@ -57,7 +57,6 @@ export function AddCaModal({ open, mode, preset, existing, onAdd, onClose }: Pro
       width={isMobile ? '100%' : 560}
       centered={!isMobile}
       style={isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined}
-      wrapClassName={isMobile ? 'app-modal-fullscreen' : undefined}
     >
       <AddBody
         initialMode={preset?.mode ?? mode}

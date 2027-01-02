@@ -62,7 +62,9 @@
 @import './styles/status.css';
 /* Nodes page: the row's expand toggle and the "newer xray" mark. */
 @import './styles/nodes.css';
-/* The same page on a phone: a card per node and the sheet a card opens. */
+/* The sheet that comes up from the bottom of a phone: its head, its screens and the rows in them. */
+@import './styles/phone-sheet.css';
+/* The Nodes page on a phone: a card per node, and what a node's sheet has of its own. */
 @import './styles/nodes-phone.css';
 /* The server picker on the pages that edit a node's settings too. */
 @import './styles/server-scope.css';

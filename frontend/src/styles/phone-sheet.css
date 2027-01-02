@@ -1,0 +1,463 @@
+/* The sheet of a phone (components/PhoneSheet.tsx). A group in it is a shade off
+   the sheet: lighter on the dark themes, white on a grey sheet on the light
+   one. */
+.app-sheet {
+  --sheet-bg: var(--surface-2);
+  --sheet-group: rgba(148, 163, 184, 0.09);
+  --sheet-line: rgba(148, 163, 184, 0.16);
+  /* SLIDE in components/sheetNav.ts moves the sheet's height in step. */
+  --sheet-slide: 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+}
+[data-theme='light'] .app-sheet {
+  --sheet-bg: #f1f5f9;
+  --sheet-group: #ffffff;
+  --sheet-line: var(--border);
+}
+/* Safari on iOS colours the strips around the page, by the clock and under its
+   own toolbar, after the fixed element at that edge. One that covers the whole
+   screen does not count once there is a colour: it stays the page's, from before
+   it was dimmed. So the drawer itself is not fixed, and what is in it are two
+   that cover less: the sheet, and the top of the dimming, which carries the rest
+   of it below. */
+.app-sheet.ant-drawer {
+  position: static;
+  /* styles/nav.css makes every drawer as tall as the screen, `!important` too:
+     here that would be added to the page. */
+  height: 0 !important;
+}
+.app-sheet.ant-drawer > .ant-drawer-content-wrapper {
+  position: fixed;
+}
+.app-sheet.ant-drawer > .ant-drawer-mask {
+  position: fixed;
+  inset: 0 0 auto;
+  /* Over 10px, or it is taken for a line. */
+  height: 20px;
+}
+.app-sheet.ant-drawer > .ant-drawer-mask::after {
+  content: '';
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 100vh;
+  background: inherit;
+}
+.app-sheet.ant-drawer .ant-drawer-section {
+  height: auto;
+  max-height: 88dvh;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-bottom: 0;
+  border-radius: 30px 30px 0 0;
+  background: var(--sheet-bg);
+}
+.app-sheet.ant-drawer .ant-drawer-body {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* The screens. The one that is up sets the sheet's height; the others wait out
+   of sight beside it, still scrolled to where they were left. */
+.app-sheet-views {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overflow: clip;
+}
+.app-sheet-view {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--sheet-bg);
+}
+.app-sheet-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 16px calc(20px + env(safe-area-inset-bottom));
+}
+/* What is done with the screen, always within reach. It brings the bottom
+   padding itself, or it would rise by that much at the end of the scroll. */
+.app-sheet-inner:has(> .app-sheet-foot) {
+  padding-bottom: 0;
+}
+.app-sheet-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: -16px -16px 0;
+  padding: 8px 16px calc(20px + env(safe-area-inset-bottom));
+  background: var(--sheet-bg);
+}
+.app-sheet-view.is-left,
+.app-sheet-view.is-right {
+  position: absolute;
+  inset: 0;
+}
+.app-sheet-view,
+.app-sheet-title,
+.app-sheet-back {
+  transition:
+    transform var(--sheet-slide),
+    opacity var(--sheet-slide),
+    visibility 0s;
+}
+/* Gone for taps and for a screen reader, but only once it has left. */
+.app-sheet-view:is(.is-left, .is-right),
+.app-sheet-title:is(.is-left, .is-right),
+.app-sheet-back.is-away {
+  visibility: hidden;
+  pointer-events: none;
+  transition-delay: 0s, 0s, 0.34s;
+}
+.app-sheet-view.is-left {
+  transform: translateX(-28%);
+  opacity: 0;
+}
+.app-sheet-view.is-right {
+  transform: translateX(100%);
+}
+/* Made on the tap that shows it, so it is told where to come from. */
+@starting-style {
+  .app-sheet-view.is-pushed {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-sheet {
+    --sheet-slide: 0s;
+  }
+  .app-sheet-view:is(.is-left, .is-right),
+  .app-sheet-title:is(.is-left, .is-right),
+  .app-sheet-back.is-away {
+    transition-delay: 0s;
+  }
+}
+.app-sheet-head {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 22px 16px 12px;
+  touch-action: none;
+  user-select: none;
+}
+.app-sheet-grip {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 36px;
+  height: 5px;
+  margin-left: -18px;
+  border-radius: 3px;
+  background: var(--text-3);
+}
+/* The titles in one place, each going the way of its screen. */
+.app-sheet-titles {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+}
+.app-sheet-title {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.app-sheet-title.is-deep {
+  /* Beside the back button. */
+  padding-left: 50px;
+}
+.app-sheet-title.is-left {
+  transform: translateX(-28%);
+  opacity: 0;
+}
+/* Less than its screen, or it would run under the close button. */
+.app-sheet-title.is-right {
+  transform: translateX(24%);
+  opacity: 0;
+}
+.app-sheet-back.app-sheet-round {
+  position: absolute;
+  left: 16px;
+}
+.app-sheet-back.is-away {
+  transform: scale(0.6);
+  opacity: 0;
+}
+.app-sheet-title > :first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 26px;
+}
+.app-sheet-sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.app-sheet-round {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--sheet-group);
+  color: var(--text);
+  font-size: 14px;
+  cursor: pointer;
+}
+.app-sheet-group {
+  overflow: hidden;
+  border: 1px solid var(--sheet-line);
+  border-radius: 24px;
+  background: var(--sheet-group);
+}
+.app-sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  color: var(--text);
+}
+.app-sheet-group > * + * {
+  border-top: 1px solid var(--sheet-line);
+}
+button.app-sheet-row {
+  cursor: pointer;
+}
+button.app-sheet-row:active,
+.app-sheet-round:active {
+  background: rgba(148, 163, 184, 0.22);
+}
+/* Not the row itself: its line is the group's. */
+.app-sheet-row:disabled > * {
+  opacity: 0.4;
+}
+button.app-sheet-row:disabled {
+  background: none;
+  cursor: default;
+}
+.app-sheet-row-label {
+  flex: 1;
+}
+.app-sheet-row-label.is-danger {
+  color: #f87171;
+}
+[data-theme='light'] .app-sheet-row-label.is-danger {
+  color: #dc2626;
+}
+.app-sheet-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+/* A long one is cut, not put on a line of its own. */
+.app-sheet-row-value:has(> .app-sheet-row-text) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 62%;
+}
+.app-sheet-row-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-sheet-row-more {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.app-sheet-row-note {
+  flex-basis: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-2);
+}
+/* Keyboard focus, where a group clips what is drawn outside it. */
+.app-sheet button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* One of several to choose from. */
+.app-sheet-row.is-pick {
+  flex-wrap: nowrap;
+  /* Six of them, what follows and the button fit an iPhone without a scroll. */
+  padding-block: 6px;
+}
+.app-sheet-pick-text {
+  flex: 1;
+  min-width: 0;
+}
+.app-sheet-pick-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* For a row that is still loading too, where there is no text. */
+  min-height: 22px;
+  line-height: 22px;
+}
+.app-sheet-pick-mark {
+  visibility: hidden;
+  font-size: 17px;
+  color: #a5b4fc;
+}
+[aria-checked='true'] > .app-sheet-pick-mark {
+  visibility: visible;
+}
+.app-sheet-badge {
+  padding: 0 9px;
+  border-radius: 20px;
+  font-size: 12px;
+  line-height: 19px;
+  white-space: nowrap;
+}
+.app-sheet-badge.is-new {
+  background: #2f3566;
+  color: #c7d2fe;
+}
+.app-sheet-badge.is-ok {
+  background: #1d4034;
+  color: #86efac;
+}
+[data-theme='light'] .app-sheet-pick-mark {
+  color: var(--accent);
+}
+[data-theme='light'] .app-sheet-badge.is-new {
+  background: #e8e9fd;
+  color: #4338ca;
+}
+[data-theme='light'] .app-sheet-badge.is-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.app-sheet-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-2);
+}
+/* Over the button: as tall as its longest text, so the button stays put. */
+.app-sheet-note.is-above {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  margin-bottom: 8px;
+}
+.app-sheet-note.is-warning {
+  color: var(--ant-color-warning-text);
+}
+.app-sheet-note.is-danger {
+  color: #f87171;
+}
+[data-theme='light'] .app-sheet-note.is-danger {
+  color: #dc2626;
+}
+.app-sheet-go.ant-btn {
+  height: 46px;
+  border-radius: 16px;
+  font-size: 15px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.app-sheet-go.ant-btn-primary:not(:disabled),
+.app-sheet .app-geo-save .ant-btn-primary {
+  background: var(--accent);
+}
+.app-sheet-go.ant-btn:disabled {
+  border-color: transparent;
+}
+.app-sheet-field.ant-input-affix-wrapper {
+  height: 46px;
+  padding-inline: 16px;
+  border-radius: 16px;
+}
+
+/* The geofiles panel, written for the dialog, in the sheet's own dress. */
+.app-sheet .app-geo {
+  gap: 16px;
+}
+.app-sheet .app-geo-note,
+.app-sheet .app-geo-hint {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.app-sheet .app-geo-source {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.app-sheet .app-geo-source .app-geo-select {
+  flex: none;
+  max-width: none;
+}
+.app-sheet .app-geo-source :is(.ant-select, .ant-btn),
+.app-sheet .app-geo-save .ant-btn {
+  height: 46px;
+  border-radius: 16px;
+}
+.app-sheet .app-geo-save .ant-btn {
+  flex: 1;
+}
+.app-sheet .app-geo :is(.app-geo-auto, .app-geo-files) {
+  border: 1px solid var(--sheet-line);
+  border-radius: 24px;
+  background: var(--sheet-group);
+}
+.app-sheet .app-geo .app-settings-inforow {
+  padding: 11px 16px;
+}
+.app-sheet .app-geo-files .app-settings-inforow + .app-settings-inforow {
+  border-top-color: var(--sheet-line);
+}
+.app-sheet .app-geo-auto .app-settings-inforow-id {
+  padding: 0;
+}
+/* Its button under the text, not beside it: there it leaves the text a third of
+   the width. */
+.app-sheet .app-geo .ant-alert {
+  flex-wrap: wrap;
+  border-radius: 16px;
+}
+.app-sheet .app-geo .ant-alert-section {
+  flex: 1 1 0;
+}
+.app-sheet .app-geo .ant-alert-actions {
+  flex: 1 0 100%;
+  margin: 10px 0 0;
+}
+.app-sheet .app-geo .ant-alert-actions .ant-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 12px;
+}

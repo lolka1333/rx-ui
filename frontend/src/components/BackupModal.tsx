@@ -98,7 +98,6 @@ export function BackupModal({ open, onClose }: Props) {
       width={isMobile ? '100%' : 560}
       centered={!isMobile}
       style={isMobile ? { top: 0, maxWidth: '100vw', margin: 0, paddingBottom: 0 } : undefined}
-      wrapClassName={isMobile ? 'app-modal-fullscreen' : undefined}
     >
       <BackupBody onClose={onClose} onRestored={() => (restored.current = true)} />
     </Modal>

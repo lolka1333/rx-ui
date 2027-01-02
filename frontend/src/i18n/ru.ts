@@ -1569,6 +1569,17 @@ export const ru = {
     linkPlaceholder: 'https://github.com/username/Xray-core',
     linkTrust: 'Чужие сборки — ставь только из источников, которым доверяешь',
     linkError: 'Не удалось загрузить список — проверь ссылку',
+    source: 'Источник',
+    badgeNew: 'новая',
+    badgeInstalled: 'установлена',
+    noteRestart: 'Xray перезапустится, клиенты переподключатся',
+    noteStopped: 'Xray остановлен: после установки запустите его сами',
+    noteOlder: 'Версия старее установленной.',
+    noteTooOld: '{{tag}} старее {{min}}: панель с ней не работает',
+    noteInstalling: 'Идёт установка. Шторку можно закрыть',
+    linkEmpty: 'Укажите ссылку на сборку в «Источнике»',
+    noReleases: 'В этом источнике нет релизов',
+    thisServer: 'Этот сервер',
   },
   sub: {
     // Hero / user info card

@@ -1,29 +1,21 @@
 /** A node on a phone, in a sheet over the cards: its load, the pages that edit
- *  it, its figures and every action the table's menu has. Its clients open in
- *  the same sheet, one step deeper. */
-import { Drawer, Pagination, Tooltip, theme } from 'antd';
+ *  it, its figures and every action the table's menu has. Its clients and its xray
+ *  version open in the same sheet, one step deeper. */
+import { Pagination, Tooltip, theme } from 'antd';
 import {
   ApiOutlined,
   BranchesOutlined,
   CheckOutlined,
-  CloseOutlined,
   CloudServerOutlined,
   ExportOutlined,
-  LeftOutlined,
-  RightOutlined,
   SettingOutlined,
 } from '@ant-design/icons';
-import {
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type ReactNode,
-} from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Client, NodeState, NodeView } from '@/api/types';
+import { PhoneSheet, SheetRow, SheetScreens } from '@/components/PhoneSheet';
+import { useSheetNav } from '@/components/sheetNav';
+import { useXrayScreens } from '@/components/xrayScreens';
 import { fmtBytes } from '@/lib/format';
 import type { TrafficSnapshotMap } from '@/pages/Clients/groups';
 import {
@@ -38,74 +30,11 @@ import {
 import { NodeLoad, NodeTraffic } from './NodeCards';
 import { Dot, InboundChips, OffPill, PhoneBar, Pill } from './parts';
 
-/** Pulled this far down, the sheet closes when let go; less, when flicked. */
-const CLOSE_PULL = 110;
-const FLICK_PULL = 24;
-const FLICK_SPEED = 0.5; // px per ms
-/** A finger that has rested this long before letting go did not flick. */
-const FLICK_REST_MS = 80;
-
-/** The sheet follows a finger that takes it by the head. Only the head: the
- *  rest of it scrolls. */
-function usePull(open: boolean, onClose: () => void) {
-  const panel = useRef<HTMLDivElement>(null);
-  // `speed` is that of the last moves, not of the whole pull: a flick may end a
-  // slow one.
-  const pull = useRef<{ from: number; by: number; at: number; speed: number } | null>(null);
-  const settle = useCallback(() => {
-    pull.current = null;
-    if (!panel.current) return;
-    panel.current.style.transition = 'transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)';
-    panel.current.style.transform = '';
-  }, []);
-  // A pull that closed the sheet leaves it down there. It goes back as the sheet
-  // opens, which may be before it has finished closing.
-  useLayoutEffect(() => {
-    if (open) settle();
-  }, [open, settle]);
-  const handlers = {
-    onPointerDown: (e: PointerEvent<HTMLElement>) => {
-      if ((e.target as Element).closest('button')) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
-      pull.current = { from: e.clientY, by: 0, at: e.timeStamp, speed: 0 };
-    },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => {
-      const held = pull.current;
-      if (!held || !panel.current) return;
-      const by = Math.max(0, e.clientY - held.from);
-      const now = (by - held.by) / Math.max(1, e.timeStamp - held.at);
-      pull.current = { ...held, by, at: e.timeStamp, speed: (held.speed + now) / 2 };
-      panel.current.style.transition = 'none';
-      panel.current.style.transform = `translateY(${by}px)`;
-    },
-    onPointerUp: (e: PointerEvent<HTMLElement>) => {
-      if (!pull.current) return;
-      const { by, at, speed } = pull.current;
-      const flicked = by > FLICK_PULL && speed > FLICK_SPEED && e.timeStamp - at < FLICK_REST_MS;
-      // Closing carries on from where the finger left it.
-      if (by > CLOSE_PULL || flicked) {
-        pull.current = null;
-        onClose();
-      } else settle();
-    },
-    onPointerCancel: settle,
-  };
-  return { panel, handlers };
-}
-
-/** Both views share the sheet's scroll; each starts from its top, and the client
- *  list does on every page too. The ref goes on a direct child of the sheet. */
-function useFromTop<T extends HTMLElement>(page?: number) {
-  const child = useRef<T>(null);
-  useLayoutEffect(() => {
-    child.current?.parentElement?.scrollTo(0, 0);
-  }, [page]);
-  return child;
-}
-
 interface NodeSheetProps {
   node: NodeView;
   open: boolean;
+  /** Opens on its xray version; the node is one step back. */
+  onXray?: boolean;
   onClose: () => void;
   shares: NodeShares;
   /** The node's client rows of each email. */
@@ -120,72 +49,62 @@ interface NodeSheetProps {
   onAction: (key: string) => void;
 }
 
-export function NodeSheet({ node, open, onClose, onAction, ...rest }: NodeSheetProps) {
+export function NodeSheet({ open, onClose, ...rest }: NodeSheetProps) {
+  return (
+    <PhoneSheet open={open} onClose={onClose}>
+      <NodeScreens {...rest} onClose={onClose} />
+    </PhoneSheet>
+  );
+}
+
+function NodeScreens({ node, onXray, onClose, onAction, ...rest }: Omit<NodeSheetProps, 'open'>) {
   const { t } = useTranslation();
-  const titleId = useId();
-  const [showClients, setShowClients] = useState(false);
-  const { panel, handlers } = usePull(open, onClose);
-  const { state, latency_ms } = node.status;
-  // Any action leads off the sheet: to another page, or to a dialog of its own.
+  const nav = useSheetNav(onXray ? ['node', 'xray'] : ['node']);
+  const { state, latency_ms, info } = node.status;
+  const xray = useXrayScreens({
+    nav,
+    node,
+    currentVersion: info?.xray_version ?? null,
+    running: info?.xray_running ?? true,
+    sub: node.name,
+    onInstalled: () => nav.leave('xray'),
+  });
+  // Any other action leads off the sheet: to another page, or to a dialog.
   const act = (key: string) => {
     onClose();
     onAction(key);
   };
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      placement="bottom"
-      size="auto"
-      closable={false}
-      rootClassName="app-node-sheet"
-      aria-labelledby={titleId}
-      panelRef={panel}
-      afterOpenChange={(shown) => {
-        if (!shown) setShowClients(false);
-      }}
-      title={
-        <div className="app-node-sheet-head" {...handlers}>
-          <span className="app-node-sheet-grip" aria-hidden />
-          {showClients && (
-            <button
-              type="button"
-              className="app-node-round"
-              aria-label={t('common.back')}
-              onClick={() => setShowClients(false)}
-            >
-              <LeftOutlined />
-            </button>
-          )}
-          <div className="app-node-sheet-title">
-            <span id={titleId}>{showClients ? t('nodes.clients') : node.name}</span>
-            <span className="app-node-card-sub">
-              {showClients ? (
-                node.name
-              ) : (
-                <>
-                  <span style={{ color: rest.stateColor(state) }}>{t(`nodes.state.${state}`)}</span>
-                  {state === 'online' && latency_ms != null && ` · ${latency_ms} ms`}
-                </>
-              )}
-            </span>
-          </div>
-          <button type="button" className="app-node-round" aria-label={t('common.close')} onClick={onClose}>
-            <CloseOutlined />
-          </button>
-        </div>
-      }
-    >
-      {showClients ? (
-        <SheetClients {...rest} />
-      ) : (
-        <SheetMain node={node} {...rest} act={act} onClients={() => setShowClients(true)} />
-      )}
-    </Drawer>
+    <SheetScreens
+      nav={nav}
+      screens={[
+        {
+          key: 'node',
+          title: node.name,
+          sub: (
+            <>
+              <span style={{ color: rest.stateColor(state) }}>{t(`nodes.state.${state}`)}</span>
+              {state === 'online' && latency_ms != null && ` · ${latency_ms} ms`}
+            </>
+          ),
+          body: (
+            <SheetMain
+              node={node}
+              {...rest}
+              act={act}
+              onClients={() => nav.show('clients')}
+              onXray={() => nav.show('xray')}
+            />
+          ),
+        },
+        { key: 'clients', title: t('nodes.clients'), sub: node.name, body: <SheetClients {...rest} /> },
+        ...xray,
+      ]}
+    />
   );
 }
 
-type SheetRest = Omit<NodeSheetProps, 'node' | 'open' | 'onClose' | 'onAction'>;
+type SheetRest = Omit<NodeSheetProps, 'node' | 'open' | 'onXray' | 'onClose' | 'onAction'>;
 
 function SheetMain({
   node,
@@ -195,10 +114,15 @@ function SheetMain({
   stateColor,
   act,
   onClients,
-}: SheetRest & { node: NodeView; act: (key: string) => void; onClients: () => void }) {
+  onXray,
+}: SheetRest & {
+  node: NodeView;
+  act: (key: string) => void;
+  onClients: () => void;
+  onXray: () => void;
+}) {
   const { t } = useTranslation();
   const { token } = theme.useToken();
-  const pagesRow = useFromTop<HTMLDivElement>();
   const { state, detail, info } = node.status;
   // What goes through the node's API needs the node answering.
   const reachable = state === 'online';
@@ -225,7 +149,7 @@ function SheetMain({
       )}
       <NodeLoad node={node} />
 
-      <div ref={pagesRow} className="app-node-sheet-pages">
+      <div className="app-node-sheet-pages">
         {pages.map(({ key, icon, label, disabled }) => (
           <button key={key} type="button" disabled={disabled} onClick={() => act(key)}>
             <span>{icon}</span>
@@ -234,16 +158,16 @@ function SheetMain({
         ))}
       </div>
 
-      <div className="app-node-group">
-        <Row
+      <div className="app-sheet-group">
+        <SheetRow
           label={t('nodes.clients')}
           value={`${onlineCount(shares)} / ${node.traffic.clients}`}
           onClick={shares.length > 0 ? onClients : undefined}
         />
         {info && (
-          <Row
+          <SheetRow
             label="Xray"
-            onClick={reachable ? () => act('xray') : undefined}
+            onClick={reachable ? onXray : undefined}
             value={
               <>
                 {info.xray_version ?? '?'}
@@ -263,7 +187,7 @@ function SheetMain({
           />
         )}
         {info && (
-          <Row
+          <SheetRow
             label={t('nodes.panelColumn')}
             value={
               <span style={{ color: panelNote ? token.colorWarningText : undefined }}>
@@ -273,7 +197,7 @@ function SheetMain({
             note={panelNote}
           />
         )}
-        <Row
+        <SheetRow
           label={t('nodes.traffic')}
           value={<NodeTraffic node={node} shares={shares} />}
           // Of a node that answers they are seconds old, and go without saying.
@@ -285,49 +209,13 @@ function SheetMain({
         />
       </div>
 
-      <div className="app-node-group">
-        <Row label={t('nodes.xray.restart')} disabled={!reachable} onClick={() => act('restart')} />
-        <Row label={t('nodes.openPanel')} icon={<ExportOutlined />} onClick={() => act('open')} />
-        <Row label={t('common.edit')} onClick={() => act('edit')} />
-        <Row label={t('common.delete')} danger onClick={() => act('delete')} />
+      <div className="app-sheet-group">
+        <SheetRow label={t('nodes.xray.restart')} disabled={!reachable} onClick={() => act('restart')} />
+        <SheetRow label={t('nodes.openPanel')} icon={<ExportOutlined />} onClick={() => act('open')} />
+        <SheetRow label={t('common.edit')} onClick={() => act('edit')} />
+        <SheetRow label={t('common.delete')} danger onClick={() => act('delete')} />
       </div>
     </>
-  );
-}
-
-/** One line of a group: a figure, or something to tap. */
-function Row({
-  label,
-  value,
-  note,
-  icon,
-  danger,
-  disabled,
-  onClick,
-}: {
-  label: string;
-  value?: ReactNode;
-  /** Said under the line: what the table keeps in a tooltip. */
-  note?: string | null;
-  icon?: ReactNode;
-  danger?: boolean;
-  disabled?: boolean;
-  onClick?: () => void;
-}) {
-  const body = (
-    <>
-      <span className={danger ? 'app-node-row-label is-danger' : 'app-node-row-label'}>{label}</span>
-      {value != null && <span className="app-node-row-value">{value}</span>}
-      {onClick && (icon ?? (value != null && <RightOutlined className="app-node-row-more" />))}
-      {note && <span className="app-node-row-note">{note}</span>}
-    </>
-  );
-  return onClick ? (
-    <button type="button" className="app-node-row" disabled={disabled} onClick={onClick}>
-      {body}
-    </button>
-  ) : (
-    <div className="app-node-row">{body}</div>
   );
 }
 
@@ -335,10 +223,15 @@ function SheetClients({ shares, nodeRows, inboundTag, totals, localEmails }: She
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const { shown, paged, pager } = useClientPages(shares);
-  const list = useFromTop<HTMLDivElement>(pager.current);
+  const { current } = pager;
+  // Every page from its top.
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current?.closest('.app-sheet-view')?.scrollTo(0, 0);
+  }, [current]);
   return (
     <>
-      <div ref={list} className="app-node-group">
+      <div ref={list} className="app-sheet-group">
         {shown.map(({ email, share }) => {
           const { terms, here, total, pct, expires, moving } = clientFigures(
             email,

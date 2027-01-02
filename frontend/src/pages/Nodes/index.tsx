@@ -118,7 +118,7 @@ export function Nodes() {
   const [xrayFor, setXrayFor] = useState<{ id: string; seq: number } | null>(null);
   const [xrayOpen, setXrayOpen] = useState(false);
   // On a phone, whose sheet is up. The node is kept while the sheet slides away.
-  const [sheet, setSheet] = useState<{ id: string; open: boolean } | null>(null);
+  const [sheet, setSheet] = useState<{ id: string; open: boolean; onXray?: boolean } | null>(null);
   // Rows showing their clients, and those folding away: a folding row stays
   // expanded until its closing animation has played, then goes.
   const [open, setOpen] = useState<string[]>([]);
@@ -277,6 +277,10 @@ export function Nodes() {
     }
   };
   const openXray = (n: NodeView) => {
+    if (isMobile) {
+      setSheet({ id: n.id, open: true, onXray: true });
+      return;
+    }
     setXrayFor((cur) => ({ id: n.id, seq: (cur?.seq ?? 0) + 1 }));
     setXrayOpen(true);
   };
@@ -716,7 +720,8 @@ export function Nodes() {
         <NodeSheet
           node={sheetNode}
           open={sheet.open}
-          onClose={() => setSheet({ id: sheetNode.id, open: false })}
+          onXray={sheet.onXray}
+          onClose={() => setSheet({ ...sheet, open: false })}
           shares={sharesOf(sheetNode.id)}
           nodeRows={nodeRows.get(sheetNode.id) ?? new Map()}
           inboundTag={tagsOf(sheetNode)}
@@ -730,7 +735,7 @@ export function Nodes() {
       )}
 
       <NodeFormModal editing={editing} onClose={() => setEditing(undefined)} />
-      {xrayFor && xrayNode && (
+      {!isMobile && xrayFor && xrayNode && (
         <XrayUpdatesModal
           key={`${xrayFor.id}:${xrayFor.seq}`}
           open={xrayOpen}
